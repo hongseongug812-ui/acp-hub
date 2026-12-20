@@ -1,8 +1,10 @@
 import type { BrainConfig } from "./brain.js";
 import type { ProjectBlueprint } from "./builder.js";
+import type { IngestedDoc } from "./docInbox.js";
 import type { EvolutionConfig, EvolutionCycleLog, EvolutionStatus } from "./evolution.js";
 import type { SavedLink } from "./links.js";
 import type { PilotState } from "./pilot.js";
+import type { HeartbeatRoutine, ProactiveConfig, ProactiveSuggestion } from "./proactive.js";
 import type { AgentQuotaSnapshot } from "./quotas.js";
 import type { RemoteConfig } from "./remote.js";
 import type { SecurityConfig } from "./security.js";
@@ -117,6 +119,8 @@ export interface HubConfig {
   autonomy: "ask" | "project-auto";
   /** 개인 프로젝트 세션에 공통으로 붙일 MCP 서버 (예: Tripo 3D) */
   sharedMcpServers: SharedMcpServer[];
+  /** 원클릭 GitHub MCP 도구함 프리셋 ON/OFF 맵 (id → enabled) */
+  mcpPresets: Record<string, boolean>;
   /** 내장 연동. 켜면 개인 프로젝트 세션의 에이전트에게 MCP 도구로 붙는다 */
   integrations: IntegrationsConfig;
   council: CouncilConfig;
@@ -132,6 +136,7 @@ export interface HubConfig {
   voice: VoiceConfig;
   remote: RemoteConfig;
   evolution: EvolutionConfig;
+  proactive: ProactiveConfig;
 }
 
 export interface SessionMeta {
@@ -261,4 +266,7 @@ export type HubEvent =
   | { type: "quotas"; quotas: AgentQuotaSnapshot[] }
   | { type: "githubUpdated" }
   | { type: "evolution"; status: EvolutionStatus; cycle?: EvolutionCycleLog }
+  | { type: "proactive"; suggestion: ProactiveSuggestion | null }
+  | { type: "routines"; routines: HeartbeatRoutine[] }
+  | { type: "docSaved"; doc: IngestedDoc }
   | { type: "notice"; level: "info" | "warn" | "error"; text: string };

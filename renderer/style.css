@@ -120,149 +120,168 @@ body.has3d:not(.hud-orb, .hud-sentinel) #scene { background: #0b0e21; border-rad
 .orbChip.speaking { color: #8ceeff; border-color: #4aa2ff; background: #13283ed9 }
 body:not(.hud-orb) #orbStatusChip, #scene:has(#visionOverlay:not([hidden])) #orbStatusChip { display: none }
 
-/* ─── 센티넬(전술 관제 · 보안 감시 · 자율 Pilot) 전용 HUD ─── */
+/* 센티넬 관제 화면 */
+body.hud-sentinel {
+  --sentinel-accent: #c2b4ff;
+  --sentinel-wash: #4e3988;
+  --sentinel-line: #a89fea29;
+}
+body.hud-sentinel.sentinel-alert { --sentinel-accent: #ffcf92; --sentinel-wash: #7b4727 }
+body.hud-sentinel.sentinel-pilot { --sentinel-accent: #ff9ab7; --sentinel-wash: #813453 }
 body.hud-sentinel #center:not(.inSession, .inCouncil) {
   grid-template-rows: auto minmax(0, 1fr) auto;
   padding: clamp(12px, 2.2vh, 22px) clamp(14px, 1.6vw, 25px);
   gap: clamp(10px, 1.8vh, 18px);
-  background:
-    radial-gradient(ellipse 68% 58% at 50% 42%, #0e2a2c99, transparent 74%),
-    linear-gradient(180deg, #090c14 0%, #0b0e17 100%);
 }
 body.hud-sentinel #center:not(.inSession, .inCouncil) :is(.intro, .shortcuts) { display: none }
 body.hud-sentinel #center:not(.inSession, .inCouncil) footer { width: 100% }
 body.hud-sentinel #scene {
-  background:
-    radial-gradient(circle at 50% 48%, #102a2e80 0%, #070a12ee 68%),
-    linear-gradient(#1b3c4626 1px, transparent 1px),
-    linear-gradient(90deg, #1b3c4626 1px, transparent 1px);
-  background-size: 100% 100%, 28px 28px, 28px 28px;
-  border-radius: 16px;
-  border: 1px solid #264852;
-  box-shadow: inset 0 0 42px #000a, 0 0 0 1px #38f2c814;
-  container-type: inline-size;
-}
-body.hud-sentinel.sentinel-alert #scene {
-  border-color: #7a4b22;
-  box-shadow: inset 0 0 46px #3a1d0677, 0 0 0 1px #ff9f4324;
-}
-body.hud-sentinel.sentinel-pilot #scene {
-  border-color: #822539;
-  box-shadow: inset 0 0 48px #4a0a1888, 0 0 0 1px #ff3b5c30;
-}
-body.hud-sentinel #hudModeBar button[data-hud=sentinel][aria-pressed=true] {
-  background: #143638; color: #7ef7dc; box-shadow: inset 0 0 0 1px #2f7d76;
+  border-radius: 18px;
+  background: radial-gradient(ellipse 46% 76% at 50% 48%, var(--sentinel-wash), transparent 90%),
+    radial-gradient(ellipse 55% 45% at 34% 65%, #1533588c, transparent),
+    linear-gradient(135deg,#1a1a2c,#101222 42%,#1a182d);
+  border: 1px solid #434160;
+  container-type: size;
 }
 #sentinelHud {
-  position: absolute; inset: 0; z-index: 2; pointer-events: none;
-  display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
-  padding: 12px 14px; gap: 10px;
+  position: absolute; inset: 0; display: grid; overflow: auto;
+  grid-template-rows: auto minmax(164px, 1fr) auto;
 }
 .sentinelTopBar {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: #161624a8; border-bottom: 1px solid var(--sentinel-line);
+  padding: 13px 18px;
 }
-.sentinelBrand {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 5px 11px; border-radius: 10px;
-  background: #0a121de0; border: 1px solid #284b56; backdrop-filter: blur(10px);
-  pointer-events: auto;
+.sentinelBrand, .sentinelSwitches { display: flex; align-items: center; gap: 10px; min-width: 0 }
+.sentinelEmblem {
+  display: grid; place-items: center; width: 36px; height: 36px; flex: none;
+  border-radius: 12px; color: var(--sentinel-accent);
+  background: linear-gradient(135deg, #ffffff12, transparent), #9287ed18;
+  box-shadow: inset 0 0 0 1px #ccc0ff36;
 }
-.sentinelBrand strong { font: 700 11.5px var(--mono); letter-spacing: .12em; color: #7ef7dc }
-body.hud-sentinel.sentinel-alert .sentinelBrand strong { color: #ffbe76 }
-body.hud-sentinel.sentinel-pilot .sentinelBrand strong { color: #ff7a93 }
-.sentinelDot {
-  width: 8px; height: 8px; border-radius: 50%; background: #38f2c8;
-  box-shadow: 0 0 10px #38f2c8; flex: none;
-}
-body.hud-sentinel.sentinel-alert .sentinelDot { background: #ff9f43; box-shadow: 0 0 12px #ff9f43 }
-body.hud-sentinel.sentinel-pilot .sentinelDot { background: #ff3b5c; box-shadow: 0 0 12px #ff3b5c }
-.sentinelSwitches { display: flex; align-items: center; gap: 7px; pointer-events: auto }
-.sentinelSwitches .sceneAction[aria-pressed=true] {
-  background: #14373ae6; border-color: #38f2c866; color: #b6ffef;
-}
+.sentinelEmblem svg { width: 22px; height: 22px }
+.sentinelIdentity { min-width: 0; display: grid; gap: 3px }
+.sentinelIdentity strong { font: 700 13.5px var(--mono); letter-spacing: .14em; color: #faf8ff }
+.sentinelIdentity .meta { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b4b4d0 }
+.sentinelBrand .pill { white-space: nowrap; margin-left: 5px; border: none }
+.sentinelBrand .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor }
+.sentinelSwitches { flex: none; gap: 7px }
+.sentinelSwitches .sceneAction { height: 31px; color: #dbdbea; background: #252437; border-color: #3d3d55 }
+.sentinelSwitches .sceneAction[aria-pressed=true] { background: #342e51; border-color: #5d5286; color: #e0d7ff }
 .sentinelMid {
-  min-height: 0; display: grid;
-  grid-template-columns: minmax(175px, 215px) minmax(0, 1fr) minmax(195px, 245px);
-  gap: 12px; align-items: stretch;
+  min-height: 0; display: grid; position: relative;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+  padding: 0 14px;
+}
+.sentinelMid::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(#cbc8ff63 .7px,transparent 1px) 0 0/24px 24px;
+  mask-image: linear-gradient(to right,transparent 7%,#000 35% 65%,transparent 93%);
 }
 .sentinelPanel {
-  min-height: 0; overflow: auto; pointer-events: auto;
-  display: flex; flex-direction: column; gap: 8px;
-  padding: 10px 11px; border-radius: 12px;
-  background: #09101ad6; border: 1px solid #243b49; backdrop-filter: blur(10px);
+  position: relative; min-width: 0; min-height: 0; overflow: auto;
+  margin: 12px 0; padding: 0 4px; scrollbar-width: thin; font-size: 12px;
 }
 .sentinelPanelHead {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  font: 700 10.5px var(--mono); letter-spacing: .11em; color: #87b5c4;
-  border-bottom: 1px solid #1e313d; padding-bottom: 6px;
+  display: flex; align-items: center; justify-content: space-between; gap: 5px;
+  color: #f0efff; min-height: 38px; padding: 0 6px;
+  font-size: 13px; font-weight: 650;
 }
 .sentinelPanelHead button {
-  padding: 2px 7px; font-size: 10.5px; border-radius: 6px;
-  background: #142230; border-color: #2b4554; color: #bfe8f4;
+  padding: 3px; gap: 4px; font-size: 11px; color: var(--sentinel-accent);
+  border: none; background: transparent;
 }
+.sentinelPanelHead button::after { content: "›"; font-size: 15px; line-height: 1 }
 .sentinelStatBtn {
-  width: 100%; display: grid; gap: 3px; text-align: left; padding: 7px 8px;
-  border-radius: 8px; background: #101926c4; border: 1px solid #1f3340;
-  white-space: normal;
+  display: grid; grid-template-columns: minmax(0,1fr); width: 100%;
+  gap: 5px; padding: 13px 6px; text-align: left;
+  border: 0; border-radius: 7px; background: transparent;
 }
-.sentinelStatBtn:hover { border-color: #38f2c870; background: #142333 }
-.sentinelStatTop { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: #8fb1bf }
-.sentinelStatTop b { font: 700 11.5px var(--mono); color: #e8fbff }
-.sentinelStatTop b.ok { color: var(--ok) }
+.sentinelStatBtn + .sentinelStatBtn { box-shadow: 0 -1px var(--sentinel-line) }
+.sentinelStatBtn:hover:not(:disabled) { background: #b8a2ff16 }
+.sentinelStatTop { display: flex; align-items: center; gap: 6px; color: #e5e4f5; font-weight: 540 }
+.sentinelStatTop svg { width: 16px; height: 16px; color: var(--sentinel-accent) }
+.sentinelStatTop b { font-size: 13px; font-weight: 660; font-variant-numeric: tabular-nums; margin-left: auto }
+.sentinelStatTop b.ok { color: #88ebd4 }
 .sentinelStatTop b.warn { color: var(--amber) }
 .sentinelStatTop b.danger { color: var(--danger) }
-.sentinelStatSub { font-size: 10.5px; color: #7893a2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.sentinelCenterHit {
-  pointer-events: auto; background: transparent; border: 0; padding: 0;
-  display: flex; align-items: flex-end; justify-content: center;
-  cursor: crosshair; border-radius: 14px;
+.sentinelStatSub { font-size: 11px; color: #afaec9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.sentinelCenterHit, .sentinelCenterHit:hover:not(:disabled) {
+  position: relative; isolation: isolate; min-height: 0; min-width: 0;
+  padding: 0; align-items: flex-end; border: 0; background: transparent;
 }
-.sentinelCenterHit:hover { background: transparent; border-color: transparent }
 .sentinelCenterHint {
-  margin-bottom: 4px; padding: 3px 10px; border-radius: 999px;
-  font: 600 10.5px var(--mono); color: #8ec9d4;
-  background: #08111bc4; border: 1px solid #22444e;
-  opacity: .78; transition: opacity .16s, border-color .16s;
+  z-index: 1; display: inline-flex; align-items: center; gap: 6px; margin-bottom: 11px;
+  padding: 5px 12px; border-radius: 20px; font-size: 11.5px; font-weight: 550;
+  color: #ebe8ff; background: #292346c9; border: 1px solid #8f81c490;
 }
-.sentinelCenterHit:hover .sentinelCenterHint { opacity: 1; border-color: #38f2c880; color: #cffdf2 }
-.sentinelFeed { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow: auto }
+.sentinelCenterHint svg { width: 15px; height: 15px; color: #b9deff; transform: rotate(-25deg) }
+.sentinelCenterHit:hover .sentinelCenterHint { background: #433a72; border-color: #a18fed }
+.sentinelFeed { display: grid; gap: 8px; overflow-wrap: anywhere; padding-top: 5px }
 .sentinelEvent {
-  display: grid; gap: 3px; padding: 6px 8px; border-radius: 8px;
-  background: #0f1724cc; border-left: 2.5px solid #396275; font-size: 11px;
+  display: grid; gap: 5px; padding: 10px; border-radius: 10px;
+  background: #24233a99; border: 1px solid var(--sentinel-line); font-size: 11.5px;
 }
-.sentinelEvent.warn { border-left-color: var(--amber); background: #261b10cc }
-.sentinelEvent.danger { border-left-color: var(--danger); background: #29111bcc }
-.sentinelEvent.ok { border-left-color: var(--ok) }
-.sentinelEventHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 600 10px var(--mono); color: #89aebc }
-.sentinelEventText { color: #d6e9f2; line-height: 1.4; overflow-wrap: anywhere }
-.sentinelEventBtns { display: flex; gap: 5px; margin-top: 4px }
-.sentinelEventBtns button { padding: 3px 8px; font-size: 10.5px; border-radius: 6px }
+.sentinelEvent.warn { border-color: #e3a56966; background: #30251f }
+.sentinelEvent.danger { border-color: #ff91ad66; background: #312031 }
+.sentinelEventHead {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap;
+  gap: 4px; font: 600 10.5px var(--mono); color: var(--sentinel-accent);
+}
+.sentinelEvent.ok .sentinelEventHead { color: #88ebd4 }
+.sentinelEvent.warn .sentinelEventHead { color: var(--amber) }
+.sentinelEvent.danger .sentinelEventHead { color: var(--danger) }
+.sentinelEventHead span:last-child { font-weight: 450; font-size: 10px; color: #abaac3 }
+.sentinelEventText { color: #e1dff2; line-height: 1.5 }
+.sentinelEventBtns { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px }
+.sentinelEventBtns button { padding: 4px 9px; font-size: 11.5px; border-radius: 6px }
+.sentinelEmpty {
+  display: grid; justify-items: center; gap: 8px; border: 1px dashed #aaa0ff36;
+  border-radius: 11px; padding: 22px 3px; background: #a99dff08;
+}
+.sentinelEmpty svg { color: #aaa8d2; width: 22px; height: 22px }
+.sentinelEmpty .sentinelEventText { color: #b5b4d2; font-size: 11.5px }
 .sentinelOps {
-  display: flex; align-items: center; justify-content: center; gap: 7px; flex-wrap: wrap;
-  pointer-events: auto;
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: 12px 14px; gap: 6px; background: #161624aa; border-top: 1px solid var(--sentinel-line);
 }
 .sentinelOps .sceneAction {
-  height: 32px; padding: 5px 11px; background: #0c1724e6; border-color: #29505d; color: #d6f7f4;
+  height: 36px; padding: 3px; gap: 6px; background: #26253a; border-color: #3d3b55; color: #eeedf8;
 }
-.sentinelOps .sceneAction:hover:not(:disabled) {
-  background: #142a38; border-color: #38f2c890; color: #fff;
-}
-.sentinelOps .sceneAction.activeOp {
-  background: #143a38; border-color: #38f2c8; color: #9effeb;
-}
-.sentinelOps .sceneAction.dangerOp {
-  background: #30121ce8; border-color: #8f354b; color: #ffc8d5;
-}
-.sentinelOps .sceneAction.dangerOp:hover:not(:disabled) {
-  background: #4b1828; border-color: #ff5c7c; color: #fff;
+.sentinelOps .sceneAction svg { color: #c8b8ff; width: 15px; height: 15px }
+.sentinelOps .sceneAction:hover:not(:disabled), .sentinelSwitches .sceneAction:hover:not(:disabled) { background: #393354; border-color: #8075ab }
+.sentinelOps .sceneAction.activeOp { background: #1b4144; border-color: #5ea69e; color: #c1fff3 }
+.sentinelOps .sceneAction.dangerOp { background: #402132; border-color: #7e4056; color: #ffbfd5 }
+.sentinelOps .sceneAction.dangerOp svg { color: inherit }
+.sentinelOps .sceneAction.dangerOp:hover:not(:disabled) { background: #542b3d; border-color: #b26179 }
+@container (max-height: 400px) {
+  .sentinelTopBar, .sentinelOps { padding-block: 7px }
+  .sentinelPanel { margin-block: 4px }
+  .sentinelPanelHead { min-height: 30px }
+  .sentinelStatBtn { padding-block: 8px }
+  .sentinelCenterHint { margin-bottom: 4px; padding-block: 3px }
 }
 @container (max-width: 720px) {
-  .sentinelMid { grid-template-columns: minmax(0, 1fr) }
-  .sentinelPanel { display: none }
+  .sentinelMid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr); padding: 0 6px }
+  .sentinelTopBar, .sentinelOps { padding-inline: 9px }
+  .sentinelPanel { padding: 0 }
+  .sentinelStatTop { gap: 4px }
+  .sentinelStatTop b { font-size: 12px }
+  .sentinelOps .sceneAction { font-size: 11px; gap: 3px }
 }
-@container (max-width: 560px) {
-  .sentinelOps .sceneAction span { display: none }
-  .sentinelOps .sceneAction { width: 34px; padding: 0 }
+@container (max-width: 585px) {
+  .sentinelSwitches .sceneAction { width: 32px; padding: 0 }
+  .sentinelSwitches .sceneAction span { display: none }
+  .sentinelBrand { gap: 7px }
+  .sentinelStatTop svg { display: none }
+  .sentinelStatBtn, .sentinelPanelHead { padding-inline: 4px }
+  .sentinelPanelHead, .sentinelStatTop { font-size: 11.5px }
+  .sentinelEvent { padding: 6px }
+  .sentinelOps .sceneAction { flex-direction: column; gap: 2px; height: 42px }
+}
+@container (max-height: 370px) {
+  .sentinelStatSub { display: none }
+  .sentinelStatBtn { min-height: 34px }
 }
 .sceneAction { padding: 6px 10px; background: #16172bdc; color: #e2dcfa; border-color: #c5b1ff42; font-size: 12px; backdrop-filter: blur(12px) }
 .sceneAction svg { width: 14px; height: 14px }
@@ -372,6 +391,37 @@ body.exploring > #mapLabels { position: fixed; z-index: 6 }
 .checkChip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 8px; background: #1c1d28; border: 1px solid var(--line); font-size: 12px; cursor: pointer }
 .checkChip input { width: 14px; height: 14px; accent-color: var(--accent) }
 .chatApprovals { display: grid; gap: 8px; margin-bottom: 10px; max-height: 36vh; overflow: auto }
+.proactiveBanner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-bottom: 10px; padding: 10px 14px; border-radius: 13px;
+  background: linear-gradient(135deg, #1b2439, #1c1a30 75%);
+  border: 1px solid #4d629c; box-shadow: 0 8px 26px #0005;
+}
+.proactiveText { display: grid; gap: 2px; min-width: 0; flex: 1 }
+.proactiveText strong { font-size: 13px; color: #dbe9ff }
+.proactiveText span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px }
+.proactiveBanner .icon { width: 30px; height: 30px; background: transparent; border-color: transparent; color: var(--dim) }
+.dropOverlay {
+  position: fixed; inset: 0; z-index: 40; display: grid; place-items: center;
+  background: #080a16cc; backdrop-filter: blur(8px); pointer-events: none;
+}
+.dropCard {
+  display: grid; gap: 10px; justify-items: center; text-align: center; padding: 34px 42px;
+  border-radius: 20px; border: 2px dashed var(--accent); background: #16182ae8;
+  box-shadow: 0 20px 60px #000a;
+}
+.dropCard svg { width: 42px; height: 42px; color: var(--accent) }
+.dropCard strong { font-size: 18px; color: var(--bright) }
+.dropCard span { font-size: 13px; color: var(--dim) }
+.mcpGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px }
+.mcpCard { display: grid; gap: 8px; padding: 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); align-content: start }
+.mcpCard.on { border-color: #3f7e69; background: linear-gradient(160deg, #162220, #17181f 62%) }
+.mcpCardHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px }
+.mcpExamples { display: grid; gap: 3px; font-size: 12px; color: #b7bad0; padding: 7px 9px; border-radius: 8px; background: #12141e; border: 1px solid #242636 }
+.routineCard { display: grid; gap: 8px; padding: 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line) }
+.routineCard.on { border-color: #4b4776 }
+.appleGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px }
+.docPoints { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 12.5px; color: #d3d5e5 }
 .approvalInline { display: grid; gap: 8px; padding: 12px 14px; border-radius: 12px; background: linear-gradient(160deg, #251f18, #191a24 68%); border: 1px solid #745534; box-shadow: 0 8px 24px #0004; width: 100%; max-width: 100%; align-self: stretch }
 .approvalInline.compact { padding: 10px 12px }
 .approvalInline.resolved { background: var(--surface); border-color: var(--line); box-shadow: none; opacity: .88 }

@@ -48,6 +48,7 @@ svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width:
 .handle { width: 12px; height: 16px; color: #999aae; flex: none }
 .bubble i { width: 6px; height: 6px; border-radius: 50%; background: var(--signal); box-shadow: 0 0 8px var(--signal); flex: none }
 #bubble { text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+.petRoot.hasSuggestion #bubble { -webkit-app-region: no-drag; cursor: pointer; color: #aefbe2 }
 .stage { width: 192px; position: relative; display: grid; place-items: center; -webkit-app-region: drag; cursor: grab }
 #petCanvas { width: 100%; height: 100%; position: absolute; pointer-events: none }
 #face { width: 88px; height: 76px; border-radius: 50%; -webkit-app-region: no-drag; cursor: pointer; z-index: 1 }

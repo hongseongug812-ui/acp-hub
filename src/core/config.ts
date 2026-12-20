@@ -3,6 +3,7 @@ import * as path from "node:path";
 import type { HubConfig } from "./types.js";
 import { defaultBrainConfig } from "./brain.js";
 import { defaultEvolutionConfig } from "./evolution.js";
+import { defaultProactiveConfig } from "./proactive.js";
 import { defaultRemoteConfig } from "./remote.js";
 import { defaultSecurityConfig } from "./security.js";
 import { writeJsonAtomic } from "./store.js";
@@ -15,6 +16,7 @@ export function defaultConfig(): HubConfig {
     configVersion: CONFIG_VERSION,
     autonomy: "project-auto",
     sharedMcpServers: [],
+    mcpPresets: {},
     integrations: {
       obsidian: { enabled: true, vaultPath: "" },
       google: { enabled: false, clientId: "", clientSecret: "", tools: "gmail drive calendar docs sheets" },
@@ -106,6 +108,7 @@ export function defaultConfig(): HubConfig {
     voice: defaultVoiceConfig(),
     remote: defaultRemoteConfig(),
     evolution: defaultEvolutionConfig(),
+    proactive: defaultProactiveConfig(),
   };
 }
 
@@ -146,6 +149,8 @@ export function loadConfig(dataDir: string): HubConfig {
       telegram: { ...def.remote.telegram, ...(raw.remote?.telegram ?? {}) },
     },
     evolution: { ...def.evolution, ...(raw.evolution ?? {}) },
+    mcpPresets: { ...def.mcpPresets, ...(raw.mcpPresets ?? {}) },
+    proactive: { ...def.proactive, ...(raw.proactive ?? {}) },
   };
 }
 

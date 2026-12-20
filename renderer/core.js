@@ -4,6 +4,7 @@
   const canvas = document.getElementById("core");
   const ctx = canvas.getContext("2d", { alpha: true });
   const sentinelCanvas = document.getElementById("sentinelCanvas");
+  const sentinelStage = sentinelCanvas.parentElement;
   const sctx = sentinelCanvas.getContext("2d");
   const TAU = Math.PI * 2;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -27,10 +28,7 @@
   let sentinelTelemetry = {
     fuelPct: 100,
     dbDocs: 0,
-    approvals: 0,
-    privacy: false,
     evolving: false,
-    activeApp: "",
   };
 
   function random() {
@@ -139,244 +137,230 @@
     ctx.restore();
   }
 
+  function sentinelArc(radius, start, end, color, width = 1) {
+    sctx.beginPath();
+    sctx.strokeStyle = color;
+    sctx.lineWidth = width;
+    sctx.arc(0, 0, radius, start, end);
+    sctx.stroke();
+  }
+
+  function sentinelGradient(x1, y1, x2, y2, ...colors) {
+    const gradient = sctx.createLinearGradient(x1, y1, x2, y2);
+    colors.forEach((color, i) => gradient.addColorStop(i / (colors.length - 1), color));
+    return gradient;
+  }
+
+  function drawRadar(primary) {
+    const halo = sctx.createRadialGradient(0, -20, 35, 0, 0, 172);
+    halo.addColorStop(0, "#8963ff66");
+    halo.addColorStop(.72, "#7854ff20");
+    halo.addColorStop(1, primary + "00");
+    sctx.fillStyle = halo;
+    sctx.fillRect(-178, -178, 356, 356);
+
+    for (const radius of [94, 114, 136, 151]) sentinelArc(radius, 0, TAU, primary + "25");
+    for (let i = 0; i < 72; i++) {
+      const start = i * TAU / 72;
+      sentinelArc(i % 6 === 0 ? 158 : 155, start, start + .023, primary + (i % 6 === 0 ? "b4" : "46"), i % 6 === 0 ? 2.7 : 1.3);
+    }
+
+    const sweep = time * .83;
+    for (let i = 0; i < 16; i++) {
+      const angle = sweep - i * .037;
+      const alpha = (20 - i).toString(16).padStart(2, "0");
+      sctx.beginPath();
+      sctx.moveTo(0, 0);
+      sctx.arc(0, 0, 149, angle - .038, angle);
+      sctx.closePath();
+      sctx.fillStyle = primary + alpha;
+      sctx.fill();
+    }
+    sentinelArc(148, sweep - .18, sweep + .014, primary, 2);
+    sentinelArc(148, sweep + Math.PI - .22, sweep + Math.PI, primary + "80", 2);
+
+    const fuel = Math.max(0, Math.min(1, (sentinelTelemetry.fuelPct ?? 0) / 100));
+    let fuelColor = primary;
+    if (sentinelTelemetry.fuelPct != null && fuel <= .45) {
+      fuelColor = fuel <= .2 ? "#ff9eaf" : "#ffd092";
+    }
+    const knowledge = Math.min(1, Math.log10(Math.max(0, sentinelTelemetry.dbDocs || 0) + 1) / 3);
+    const gauges = [
+      { start: Math.PI * .76, value: fuel, color: fuelColor },
+      { start: -Math.PI * .24, value: knowledge, color: sentinelTelemetry.evolving ? "#ffd092" : "#a6bfff" },
+    ];
+    for (const gauge of gauges) {
+      const length = Math.PI * .48;
+      sentinelArc(136, gauge.start, gauge.start + length, gauge.color + "33", 3);
+      if (gauge.value > 0) sentinelArc(136, gauge.start, gauge.start + length * gauge.value, gauge.color, 3);
+    }
+    if (scanPulse > .01) {
+      const radius = 66 + (1 - scanPulse) * 108;
+      sctx.globalAlpha = scanPulse * .8;
+      sentinelArc(radius, 0, TAU, primary, 2);
+      sctx.globalAlpha = 1;
+    }
+  }
+
+  function paintPanel(path, fill, outline, width = 1) {
+    const shape = new Path2D(path);
+    if (fill) {
+      sctx.fillStyle = fill;
+      sctx.fill(shape);
+    }
+    if (outline) {
+      sctx.strokeStyle = outline;
+      sctx.lineWidth = width;
+      sctx.stroke(shape);
+    }
+    return shape;
+  }
+
+  function sentinelGlow(x, y, radius, color) {
+    const glow = sctx.createRadialGradient(x, y, 0, x, y, radius);
+    glow.addColorStop(0, color);
+    glow.addColorStop(1, color.slice(0, 7) + "00");
+    sctx.fillStyle = glow;
+    sctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  }
+
+  function drawProjection(primary) {
+    sctx.save();
+    sctx.translate(0, 119);
+    sctx.scale(1, .16);
+    sentinelGlow(0, 0, 113, primary + "7a");
+    for (const r of [47, 66, 92, 100]) {
+      sentinelArc(r, 0, TAU, primary + (r === 66 ? "b0" : "55"), r === 66 ? 3 : 1.5);
+    }
+    sentinelArc(92, -time, 1.2 - time, "#f0ecff", 3);
+    sentinelArc(92, Math.PI - time, 4.3 - time, primary, 3);
+    sctx.restore();
+    const beam = sentinelGradient(0, 56, 0, 121, primary + "00", primary + "0f", primary + "36");
+    paintPanel("M-69 56 L-35 119 Q0 126 35 119 L69 56Z", beam);
+  }
+
+  function drawSentinelOptics(primary, gleam) {
+    const talking = mode === "listening" || mode === "speaking";
+    const blink = (manualPause ?? reduced.matches) ? 0 : Math.pow(Math.max(0, Math.cos(time * 1.44 + 2)), 175);
+    const aperture = mode === "standby" ? .14 : 1 - .9 * blink;
+    sctx.save();
+    sctx.translate(pointerX * 12, pointerY * 8);
+    for (const side of [-1, 1]) {
+      sctx.save();
+      sctx.translate(side * 34, 1);
+      sentinelGlow(0, 0, 35, primary + "48");
+      sctx.rotate(side * (mode === "pilot" ? .4 : mode === "approval" ? -.22 : .045));
+      const height = (mode === "pilot" ? 23 : 33) * aperture;
+      sctx.shadowColor = primary;
+      sctx.shadowBlur = 14;
+      sctx.beginPath();
+      sctx.roundRect(-7, -height / 2, 14, height, 7);
+      sctx.fillStyle = sentinelGradient(0, -height / 2, 0, height / 2, gleam, "#ffffff", primary);
+      sctx.fill();
+      sctx.shadowBlur = 0;
+      sctx.restore();
+    }
+    sctx.lineCap = "round";
+    sctx.shadowColor = primary;
+    sctx.shadowBlur = 6;
+    if (talking || mode === "thinking" || mode === "busy") {
+      for (let i = -4; i <= 4; i++) {
+        const amplitude = (1 - Math.abs(i) / 5) * (talking ? .55 + audioLevel : .44);
+        const h = 2 + amplitude * (4 + 9 * Math.abs(Math.sin(time * 8 + i)));
+        sctx.fillStyle = i % 2 ? gleam : primary;
+        sctx.fillRect(i * 5 - 1.3, 22 - h / 2, 2.6, h);
+      }
+    } else if (mode === "approval" || mode === "pilot" || mode === "standby") {
+      paintPanel("M-7 22 H7", null, primary, 2.6);
+    } else {
+      paintPanel("M-9 19 Q0 28 9 19", null, primary, 3);
+    }
+    sctx.restore();
+  }
+
+  function drawSentinelHead(primary, gleam) {
+    sctx.save();
+    sctx.translate(pointerX * 5, -9 + Math.sin(time * 1.65) * 4 + pointerY * 3);
+    sctx.rotate(pointerX * .042);
+    const inner = sentinelGradient(0, -68, 0, 80, "#d2d2fd", "#504d7c", "#171631", "#8e81c3");
+    const pearl = sentinelGradient(-28, -85, 15, 90, "#ffffff", "#dde1ff", "#9c9bdc", "#575387", "#d7caff");
+    const edge = sentinelGradient(-95, -35, 94, 50, "#91deff", "#ffffff", "#a48bff", "#ffccfd");
+
+    // 양옆 수신기와 빛이 들어오는 이음새
+    for (const side of [-1, 1]) {
+      sctx.save();
+      sctx.scale(side, 1);
+      const casing = sentinelGradient(88, -44, 125, 38, "#fff", "#bebdf2", "#42416c", "#b2a7f4");
+      paintPanel("M87 -27 Q98 -34 104 -47 L118 -76 Q121 -81 122 -75 L119 -14Z", casing, "#e1dfff");
+      paintPanel("M111 -42 L118 -60 L116 -35Z", inner);
+      paintPanel("M87 -36 Q117 -45 121 -21 Q127 3 120 25 Q117 41 88 38Z", inner, "#373154", 3);
+      paintPanel("M101 -33 Q115 -35 119 -22 Q125 -1 119 22 Q116 32 101 32Z", casing, "#e2e5ff");
+      paintPanel("M113 -24 Q120 0 113 24", null, "#363361", 5);
+      sctx.shadowColor = primary;
+      sctx.shadowBlur = 7;
+      paintPanel("M113 -20 Q118 0 113 20", null, primary, 2.8);
+      sctx.restore();
+    }
+    // 세라믹 외장과 강화 유리 사이의 금속 프레임
+    paintPanel("M-103 -4 C-103 -67 -63 -95 0 -95 C64 -95 103 -67 103 -4 C103 55 69 84 0 84 C-69 84 -103 55 -103 -4Z", pearl, edge, 1.8);
+    paintPanel("M-98 -23 Q-88 -92 0 -92 Q61 -92 84 -58 C35 -83 -53 -74 -98 -23Z", "#ffffff6a");
+    paintPanel("M-67 -78 Q-55 -75 -51 -61 M67 -78 Q55 -75 51 -61", null, "#716ea1a6", 1.2);
+    paintPanel("M-22 -86 Q0 -89 22 -86 L16 -81 Q0 -83 -16 -81Z", "#8484b2");
+    paintPanel("M-12 -84 H12", null, gleam, 1.6);
+
+    sctx.save();
+    sctx.translate(pointerX * 4, pointerY * 3);
+    paintPanel("M-95 0 C-95 -49 -73 -65 0 -65 C73 -65 95 -49 95 0 C95 46 68 60 0 60 C-68 60 -95 46 -95 0Z", inner, "#f4efff", 1.5);
+    const glass = sentinelGradient(0, -60, 0, 55, "#5f5a99", "#211e50", "#070b23", "#101338", "#393568");
+    const visor = paintPanel("M-90 -2 C-90 -47 -68 -58 0 -58 C68 -58 90 -47 90 -2 C90 41 66 54 0 54 C-66 54 -90 41 -90 -2Z", glass, "#0c1029", 3);
+    sctx.save();
+    sctx.clip(visor);
+    sentinelGlow(-76, -37, 53, "#66cfff65");
+    sentinelGlow(75, 39, 62, "#e87bff52");
+    paintPanel("M-92 -16 Q-35 -49 86 -30 L86 -68 H-92Z", sentinelGradient(0, -57, 0, -23, "#e9e6ff55", "#deeaff00"));
+    paintPanel("M-85 -23 Q-79 -44 -52 -49", null, "#efffffad", 2.4);
+    paintPanel("M24 52 Q76 50 84 22", null, "#cc9bff8a", 1.6);
+    drawSentinelOptics(primary, gleam);
+    sctx.restore();
+    sctx.restore();
+    for (const side of [-1, 1]) {
+      sctx.save();
+      sctx.scale(side, 1);
+      for (let i = 0; i < 3; i++) {
+        sctx.translate(5, -2);
+        paintPanel("M43 62 l2 4", null, "#4e4d77", 2);
+      }
+      sctx.restore();
+    }
+    paintPanel("M-15 69 Q0 71 15 69", null, "#4f4972", 5);
+    paintPanel("M-11 69 Q0 71 11 69", null, primary, 2.7);
+    sctx.restore();
+  }
+
   function drawSentinel() {
-    if (!sctx || !sentinelCanvas || sentinelCanvas.hidden) return;
+    if (!sctx || sentinelCanvas.hidden) return;
     const w = sentinelCanvas.width;
     const h = sentinelCanvas.height;
     if (!w || !h) return;
     sctx.clearRect(0, 0, w, h);
-    const cx = w / 2;
-    const cy = h * 0.49;
-    const scale = Math.min(w / 540, h / 430);
+
     const primary =
-      mode === "pilot" ? "#ff3b5c"
-      : mode === "approval" ? "#ff9f43"
-      : mode === "listening" || mode === "speaking" ? "#4ef6ff"
-      : mode === "busy" || mode === "thinking" ? "#8492ff"
-      : mode === "standby" ? "#5d9aa6"
-      : "#38f2c8";
-    const secondary =
-      mode === "pilot" ? "#ff99ac"
-      : mode === "approval" ? "#ffe0a3"
-      : "#82e9ff";
-
-    const gx = pointerX * 14;
-    const gy = pointerY * 10;
-
+      mode === "pilot" ? "#ff89a5"
+      : mode === "approval" ? "#ffbf77"
+      : mode === "listening" || mode === "speaking" ? "#8cecff"
+      : mode === "busy" || mode === "thinking" ? "#b8b4ff"
+      : mode === "standby" ? "#85b0bd"
+      : "#77e4ff";
+    const gleam = mode === "pilot" ? "#ffe0ed" : mode === "approval" ? "#fff0cc" : "#dbfbff";
+    const density = w / Math.max(1, sentinelCanvas.clientWidth);
+    const scale = Math.min(w / 338, (h - 31 * density) / 328);
+    if (scale <= 0) return;
     sctx.save();
-    sctx.translate(cx, cy);
+    sctx.translate(w / 2, (h - 28 * density) / 2);
     sctx.scale(scale, scale);
-
-    // 1) 동심 레이더 거리 링 & 방위각 눈금
-    sctx.strokeStyle = primary + "22";
-    sctx.lineWidth = 1;
-    for (const r of [96, 148, 198]) {
-      sctx.beginPath();
-      sctx.arc(0, 0, r, 0, TAU);
-      sctx.stroke();
-    }
-    for (let i = 0; i < 36; i++) {
-      const a = (i / 36) * TAU;
-      const len = i % 3 === 0 ? 10 : 5;
-      sctx.beginPath();
-      sctx.moveTo(Math.cos(a) * 198, Math.sin(a) * 198);
-      sctx.lineTo(Math.cos(a) * (198 - len), Math.sin(a) * (198 - len));
-      sctx.stroke();
-    }
-
-    // 2) 회전 레이더 스윕 부채꼴
-    const sweepAngle = time * (mode === "pilot" ? 1.8 : mode === "approval" ? 1.3 : 0.65);
-    const sweepGrad = sctx.createRadialGradient(0, 0, 20, 0, 0, 198);
-    sweepGrad.addColorStop(0, primary + "04");
-    sweepGrad.addColorStop(1, primary + "28");
-    sctx.fillStyle = sweepGrad;
-    sctx.beginPath();
-    sctx.moveTo(0, 0);
-    sctx.arc(0, 0, 198, sweepAngle - 0.55, sweepAngle);
-    sctx.closePath();
-    sctx.fill();
-
-    // 스캔 펄스 쇼크웨이브 (클릭 시 방출)
-    if (scanPulse > 0.01) {
-      const progress = 1 - scanPulse;
-      const pr = 36 + progress * 220;
-      sctx.strokeStyle = primary;
-      sctx.globalAlpha = scanPulse * 0.85;
-      sctx.lineWidth = 2.4;
-      sctx.beginPath();
-      sctx.arc(0, 0, pr, 0, TAU);
-      sctx.stroke();
-      sctx.globalAlpha = 1;
-    }
-
-    // 3) 좌·우 텔레메트리 원호 게이지 (좌: 구독 연료 %, 우: 뇌 DB / 방벽)
-    const fuelRatio = Math.max(0.04, Math.min(1, (sentinelTelemetry.fuelPct ?? 100) / 100));
-    const dbRatio = Math.max(0.08, Math.min(1, Math.log10((sentinelTelemetry.dbDocs || 0) + 10) / 3));
-    const arcR = 176;
-    // 좌측 배경 & 활성 아크 (구독 잔여량)
-    sctx.lineWidth = 5;
-    sctx.lineCap = "round";
-    sctx.strokeStyle = primary + "22";
-    sctx.beginPath();
-    sctx.arc(0, 0, arcR, Math.PI * 0.72, Math.PI * 1.28);
-    sctx.stroke();
-    sctx.strokeStyle = fuelRatio <= 0.2 ? "#ff4d6d" : fuelRatio <= 0.45 ? "#ff9f43" : primary;
-    sctx.beginPath();
-    sctx.arc(0, 0, arcR, Math.PI * 1.28 - (Math.PI * 0.56) * fuelRatio, Math.PI * 1.28);
-    sctx.stroke();
-    // 우측 배경 & 활성 아크 (자가 발전 뇌 DB)
-    sctx.strokeStyle = primary + "22";
-    sctx.beginPath();
-    sctx.arc(0, 0, arcR, -Math.PI * 0.28, Math.PI * 0.28);
-    sctx.stroke();
-    sctx.strokeStyle = sentinelTelemetry.evolving ? "#ffe07d" : secondary;
-    sctx.beginPath();
-    sctx.arc(0, 0, arcR, -Math.PI * 0.28, -Math.PI * 0.28 + (Math.PI * 0.56) * dbRatio);
-    sctx.stroke();
-
-    // 게이지 라벨
-    sctx.font = "600 10px SFMono-Regular, Menlo, monospace";
-    sctx.fillStyle = primary + "cc";
-    sctx.textAlign = "right";
-    sctx.fillText(`FUEL ${Math.round(fuelRatio * 100)}%`, -150, -112);
-    sctx.textAlign = "left";
-    sctx.fillText(`BRAIN ${sentinelTelemetry.dbDocs || 0}`, 150, -112);
-
-    // 4) 회전 외곽 락온 링
-    sctx.lineWidth = 1.4;
-    sctx.strokeStyle = primary + "78";
-    sctx.beginPath();
-    sctx.arc(0, 0, 160, time * 0.36, time * 0.36 + Math.PI * 0.65);
-    sctx.stroke();
-    sctx.beginPath();
-    sctx.arc(0, 0, 160, time * 0.36 + Math.PI, time * 0.36 + Math.PI * 1.65);
-    sctx.stroke();
-
-    // 5) 포인터 패럴랙스가 적용된 센티넬 홀로그램 아머 헤드
-    sctx.save();
-    sctx.translate(gx * 0.65, gy * 0.65);
-
-    // 미세 스캔라인 (헤드 내부 영역)
-    sctx.strokeStyle = primary + "18";
-    sctx.lineWidth = 1;
-    const scanY = -120 + ((time * 52) % 240);
-    sctx.beginPath();
-    sctx.moveTo(-115, scanY);
-    sctx.lineTo(115, scanY);
-    sctx.stroke();
-
-    // 외곽 아머 실루엣
-    sctx.strokeStyle = primary;
-    sctx.lineWidth = 2.2;
-    sctx.shadowColor = primary;
-    sctx.shadowBlur = 18;
-    sctx.beginPath();
-    sctx.moveTo(0, -132);
-    sctx.lineTo(44, -122);
-    sctx.lineTo(84, -92);
-    sctx.lineTo(106, -18);
-    sctx.lineTo(88, 62);
-    sctx.lineTo(44, 118);
-    sctx.lineTo(0, 134);
-    sctx.lineTo(-44, 118);
-    sctx.lineTo(-88, 62);
-    sctx.lineTo(-106, -18);
-    sctx.lineTo(-84, -92);
-    sctx.lineTo(-44, -122);
-    sctx.closePath();
-    sctx.fillStyle = primary + "0d";
-    sctx.fill();
-    sctx.stroke();
-
-    // 내부 크레스트 · 광대 · 턱 아머 패널 라인
-    sctx.lineWidth = 1.1;
-    sctx.globalAlpha = 0.62;
-    sctx.beginPath();
-    sctx.moveTo(0, -132); sctx.lineTo(0, -48);
-    sctx.moveTo(-44, -122); sctx.lineTo(-22, -52); sctx.lineTo(0, -40); sctx.lineTo(22, -52); sctx.lineTo(44, -122);
-    sctx.moveTo(-84, -92); sctx.lineTo(-36, -34); sctx.lineTo(-88, 62);
-    sctx.moveTo(84, -92); sctx.lineTo(36, -34); sctx.lineTo(88, 62);
-    sctx.moveTo(-106, -18); sctx.lineTo(-54, 18); sctx.lineTo(0, 28); sctx.lineTo(54, 18); sctx.lineTo(106, -18);
-    sctx.moveTo(-44, 118); sctx.lineTo(-28, 86); sctx.lineTo(28, 86); sctx.lineTo(44, 118);
-    sctx.stroke();
-    sctx.globalAlpha = 1;
-
-    // 6) 시선 추적(Eye-Tracking) 바이저 & 코어 동공
-    const eyeGlow = 0.76 + 0.24 * Math.sin(time * (mode === "pilot" || mode === "approval" ? 10 : 3.2)) + audioLevel * 0.25;
-    const slant = mode === "pilot" ? 13 : mode === "approval" ? 9 : mode === "busy" || mode === "thinking" ? 6 : 2;
-    for (const dir of [-1, 1]) {
-      // 외곽 바이저 슬릿
-      sctx.fillStyle = primary + "26";
-      sctx.strokeStyle = primary;
-      sctx.lineWidth = 1.6;
-      sctx.beginPath();
-      sctx.moveTo(dir * 18, -22 + slant * 0.45);
-      sctx.lineTo(dir * 68, -36 - slant * 0.45);
-      sctx.lineTo(dir * 60, -12);
-      sctx.lineTo(dir * 22, -8);
-      sctx.closePath();
-      sctx.fill();
-      sctx.stroke();
-
-      // 커서를 따라 움직이는 광채 동공 코어
-      const pupilX = dir * 42 + Math.max(-9, Math.min(9, gx * 0.85));
-      const pupilY = -20 + Math.max(-5, Math.min(5, gy * 0.55));
-      sctx.globalAlpha = Math.min(1, eyeGlow);
-      sctx.fillStyle = "#ffffff";
-      sctx.beginPath();
-      sctx.arc(pupilX, pupilY, mode === "pilot" ? 5.2 : 4.2, 0, TAU);
-      sctx.fill();
-      sctx.fillStyle = primary;
-      sctx.beginPath();
-      sctx.arc(pupilX, pupilY, mode === "pilot" ? 9.5 : 7.5, 0, TAU);
-      sctx.globalAlpha = 0.42;
-      sctx.fill();
-      sctx.globalAlpha = 1;
-    }
-
-    // 7) 15-밴드 보이스 / 연산 스펙트럼 코어 (하악부)
-    const bars = 15;
-    const activeAmp =
-      mode === "speaking" ? 0.72 + audioLevel * 0.65
-      : mode === "listening" ? 0.38 + audioLevel * 0.95
-      : mode === "pilot" ? 0.55
-      : mode === "busy" || mode === "thinking" ? 0.36
-      : 0.1 + reaction * 0.45;
-    for (let i = 0; i < bars; i++) {
-      const offset = (i - (bars - 1) / 2) * 7.8;
-      const env = 1 - Math.abs(i - (bars - 1) / 2) / (bars / 1.75);
-      const bh = 3 + env * activeAmp * (16 + 18 * Math.abs(Math.sin(time * 12 + i * 0.85)));
-      sctx.fillStyle = i % 2 === 0 ? primary : secondary;
-      sctx.fillRect(offset - 2.2, 62 - bh / 2, 4.4, bh);
-    }
-
-    sctx.restore();
-
-    // 8) 코너 타겟 브래킷 & 하단 전술 상태 코드
-    sctx.shadowBlur = 0;
-    sctx.strokeStyle = primary + "88";
-    sctx.lineWidth = 1.6;
-    const bx = 136, by = 142, bl = 16;
-    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-      sctx.beginPath();
-      sctx.moveTo(sx * bx, sy * (by - bl));
-      sctx.lineTo(sx * bx, sy * by);
-      sctx.lineTo(sx * (bx - bl), sy * by);
-      sctx.stroke();
-    }
-    const statusText =
-      mode === "pilot" ? "PILOT ENGAGED // AUTONOMOUS"
-      : mode === "approval" ? `SHIELD ALERT // ${sentinelTelemetry.approvals || 1} PENDING`
-      : mode === "listening" ? "VOICE UPLINK // LISTENING"
-      : mode === "speaking" ? "VOICE BRIEFING // SPEAKING"
-      : mode === "busy" || mode === "thinking" ? "TACTICAL COMPUTE // ACTIVE"
-      : sentinelTelemetry.evolving ? "SELF-EVOLUTION // SYNCING DB"
-      : sentinelTelemetry.privacy ? "SHIELD LOCKED // LOCAL ONLY"
-      : "SENTINEL // WATCHING";
-    sctx.fillStyle = primary;
-    sctx.font = "700 11.5px SFMono-Regular, Menlo, monospace";
-    sctx.textAlign = "center";
-    sctx.fillText(statusText, 0, 166);
+    drawRadar(primary);
+    drawProjection(primary);
+    drawSentinelHead(primary, gleam);
     sctx.restore();
   }
 
@@ -454,7 +438,8 @@
 
   const scene = document.getElementById("scene");
   scene.addEventListener("pointermove", (e) => {
-    const rect = scene.getBoundingClientRect();
+    const target = hudVisualMode === "sentinel" ? sentinelStage : scene;
+    const rect = target.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     targetPointerX = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width - 0.5) * 2));
     targetPointerY = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height - 0.5) * 2));
@@ -466,10 +451,11 @@
 
   function resize() {
     const active = hudVisualMode === "sentinel" ? sentinelCanvas : canvas;
+    const viewport = hudVisualMode === "sentinel" ? sentinelStage : scene;
     if ((hudVisualMode === "orb" || hudVisualMode === "sentinel") && scene.clientHeight) {
       const density = Math.min(devicePixelRatio, 2);
-      const width = Math.round(scene.clientWidth * density);
-      const height = Math.round(scene.clientHeight * density);
+      const width = Math.round(viewport.clientWidth * density);
+      const height = Math.round(viewport.clientHeight * density);
       if (active.width !== width || active.height !== height) {
         active.width = width;
         active.height = height;
@@ -492,7 +478,9 @@
   motionButton.onclick = () => { manualPause = !(manualPause ?? reduced.matches); syncMotion(); };
   reduced.addEventListener("change", syncMotion);
   document.addEventListener("visibilitychange", syncMotion);
-  new ResizeObserver(resize).observe(scene);
+  const sceneObserver = new ResizeObserver(resize);
+  sceneObserver.observe(scene);
+  sceneObserver.observe(sentinelStage);
   window.syncCoreMotion = syncMotion;
   resize();
 })();

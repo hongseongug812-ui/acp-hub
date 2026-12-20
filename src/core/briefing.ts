@@ -1,4 +1,5 @@
 import { changedFileCount, isGitRepo, recentCommits } from "./checkpoint.js";
+import type { AppleCalendarEvent, AppleReminderItem } from "./apple.js";
 import { localDay } from "./store.js";
 import type { Hub } from "./hub.js";
 import type { AssistantTimer } from "./assistant.js";
@@ -28,6 +29,7 @@ export interface BriefingDashboardData {
     newsTotal: number;
     aiReleaseCount: number;
     linksTotal: number;
+    docsTotal: number;
     pendingApprovals: number;
     activeTimers: number;
     denied24h: number;
@@ -51,6 +53,8 @@ export interface BriefingDashboardData {
   recentLinks: Array<{ num: number; platform: string; category: string; title: string; summary: string; url: string; rating: number }>;
   recentCouncils: Array<{ id: string; goal: string; headline: string; updatedAt: string }>;
   timers: Array<{ id: string; label: string; remMin: number }>;
+  appleEvents: AppleCalendarEvent[];
+  appleReminders: AppleReminderItem[];
   google?: GoogleOverview;
   integrations: Array<{ id: string; name: string; on: boolean; detail: string }>;
   privacyMode: boolean;
@@ -132,6 +136,21 @@ export async function buildBriefingData(hub: Hub, timers: AssistantTimer[] = [])
     } catch { /* 오프라인 시 생략 */ }
   }
 
+  let appleEvents: AppleCalendarEvent[] = [];
+  let appleReminders: AppleReminderItem[] = [];
+  if (hub.apple.supported) {
+    try {
+      const ov = await Promise.race([
+        hub.apple.overview(2),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+      ]);
+      if (ov) {
+        appleEvents = ov.events.slice(0, 8);
+        appleReminders = ov.reminders.slice(0, 8);
+      }
+    } catch { /* 권한 미허용 또는 타임아웃 시 생략 */ }
+  }
+
   const audits = hub.store.readAudit(1000).filter((a) => Date.parse(a.t) > since);
   const denied24h = audits.filter((a) => a.decision === "deny" || a.decision === "timeout").length;
   const securityGuards24h = audits.filter((a) => a.action === "security").length;
@@ -190,6 +209,12 @@ export async function buildBriefingData(hub: Hub, timers: AssistantTimer[] = [])
     for (const l of recentLinks) lines.push(`- #${l.num} [${l.category}/${l.platform.toUpperCase()}] ${l.title} — ${l.summary.slice(0, 90)}`);
   }
 
+  if (appleEvents.length || appleReminders.length) {
+    lines.push("", "## Apple 캘린더 · 미리알림");
+    for (const ev of appleEvents) lines.push(`- [일정/${ev.calendar}] ${ev.title} (${ev.start.slice(5, 16).replace("T", " ")})`);
+    for (const rm of appleReminders) lines.push(`- [할 일/${rm.list}] ${rm.name}${rm.due ? ` (마감 ${rm.due.slice(0, 10)})` : ""}`);
+  }
+
   if (google) {
     lines.push("", "## Google 5종 연동 요약", google.summaryText);
   }
@@ -216,6 +241,7 @@ export async function buildBriefingData(hub: Hub, timers: AssistantTimer[] = [])
       newsTotal: newsStats.total,
       aiReleaseCount: newsStats.byCategory["ai-release"] ?? 0,
       linksTotal: hub.links.list().length,
+      docsTotal: hub.docs.list().length,
       pendingApprovals: hub.approvals.list().length,
       activeTimers: timerRows.length,
       denied24h,
@@ -232,6 +258,8 @@ export async function buildBriefingData(hub: Hub, timers: AssistantTimer[] = [])
     recentLinks,
     recentCouncils,
     timers: timerRows,
+    appleEvents,
+    appleReminders,
     google,
     integrations,
     privacyMode: hub.cfg.brain.privacyMode,

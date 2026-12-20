@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, powerMonitor, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, powerMonitor, screen, shell, Tray } from "electron";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -10,16 +10,19 @@ import { DesktopActivity } from "./activity.js";
 import { inferRoom, parseLabCommand } from "../core/command.js";
 import { agentRole } from "../core/agentRoles.js";
 import { localDay } from "../core/store.js";
+import { parseKoreanScheduleInput } from "../core/apple.js";
 import { analyzeComplexity } from "../core/brain.js";
 import { parseGoogleCredentialsJson } from "../core/google.js";
 import { extractUrlsAndMemo, LINK_CATEGORIES, shouldAutoCurateLinks, type LinkCategory } from "../core/links.js";
+import { RECOMMENDED_PRESET_IDS } from "../core/mcpCatalog.js";
 import type { MemoryCategory } from "../core/memory.js";
 import type { OrchestrationMode } from "../core/orchestrator.js";
+import { formatRoutineSchedule, parseRoutineText, type HeartbeatRoutine, type ProactiveConfig } from "../core/proactive.js";
 import { PLAN_PRESETS, type QuotaWindow } from "../core/quotas.js";
 import { RemoteGateway, TelegramChannel } from "../core/remote.js";
 import { detectPromptInjection, scrubSensitiveData } from "../core/security.js";
 import { extractWakeCommand, VOICE_ENROLL_PHRASES } from "../core/voice.js";
-import type { HubConfig, HubEvent, ProjectDef } from "../core/types.js";
+import type { HubConfig, HubEvent, ProjectDef, SharedMcpServer } from "../core/types.js";
 
 // Finder에서 실행하면 PATH가 최소값이라 npx/gemini를 못 찾는다. 로그인 셸의 PATH를 가져온다.
 function fixPath() {
@@ -60,6 +63,7 @@ let timers: AssistantTimers;
 let activity: DesktopActivity;
 let briefingTimer: NodeJS.Timeout | undefined;
 let quotaPollTimer: NodeJS.Timeout | undefined;
+let clipboardPollTimer: NodeJS.Timeout | undefined;
 let remoteGateway: RemoteGateway | undefined;
 let telegramChannel: TelegramChannel | undefined;
 
@@ -168,6 +172,16 @@ function rebuildTrayMenu() {
           next.brain.privacyMode = !next.brain.privacyMode;
           hub.updateConfig(next);
           send({ type: "notice", level: "info", text: `프라이버시 모드 ${next.brain.privacyMode ? "켜짐 (로컬 전용)" : "꺼짐 (하이브리드)"}` });
+          rebuildTrayMenu();
+        },
+      },
+      {
+        label: `스마트 클립보드 감시: ${hub?.cfg.proactive?.clipboardWatch ? "켜짐" : "꺼짐"}`,
+        click: () => {
+          const next = structuredClone(hub.cfg);
+          next.proactive.clipboardWatch = !next.proactive.clipboardWatch;
+          hub.updateConfig(next);
+          send({ type: "notice", level: "info", text: `스마트 클립보드 감시 ${next.proactive.clipboardWatch ? "켜짐" : "꺼짐"}` });
           rebuildTrayMenu();
         },
       },
@@ -298,8 +312,56 @@ async function assistantText(text: unknown, projectId?: string) {
       if (!docs.length) return `통합 뇌 DB에서 ‘${intent.query}’ 관련 지식을 찾지 못했습니다.`;
       return docs.map((d) => `· [${d.kind.toUpperCase()}] ${d.title}\n  ${d.summary.slice(0, 140)}`).join("\n");
     }
+    case "apple-calendar-list": {
+      const evs = await hub.apple.listUpcomingEvents(intent.days);
+      if (!evs.length) return `향후 ${intent.days}일간 등록된 Apple 캘린더 일정이 없습니다.`;
+      return evs
+        .map((e) => `· [${e.calendar}] ${e.title} · ${new Date(e.start).toLocaleString("ko-KR", { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })}${e.location ? ` (${e.location})` : ""}`)
+        .join("\n");
+    }
+    case "apple-calendar-add": {
+      const ev = await hub.apple.createCalendarEvent({
+        title: intent.title,
+        start: new Date(intent.startIso),
+        end: new Date(intent.endIso),
+      });
+      const when = new Date(ev.start).toLocaleString("ko-KR", { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+      return `Apple 캘린더 등록 완료 · [${ev.calendar}] ${ev.title} (${when})`;
+    }
+    case "apple-reminders-list": {
+      const items = await hub.apple.listReminders(15);
+      if (!items.length) return "미완료 Apple 미리알림이 없습니다.";
+      return items.map((r) => `· [${r.list}] ${r.name}${r.due ? ` (마감 ${r.due.slice(0, 10)})` : ""}`).join("\n");
+    }
+    case "apple-reminders-add": {
+      const item = await hub.apple.addReminder({ name: intent.name });
+      return `Apple 미리알림 추가 완료 · [${item.list}] ${item.name}`;
+    }
+    case "apple-notes-search": {
+      const notes = await hub.apple.searchNotes(intent.query, 8);
+      if (!notes.length) return intent.query ? `Apple 메모에서 ‘${intent.query}’를 찾지 못했습니다.` : "최근 Apple 메모가 없습니다.";
+      return notes.map((n) => `· [${n.folder}] ${n.name} (${n.modified.slice(0, 10)})\n  ${n.snippet.slice(0, 120)}`).join("\n");
+    }
+    case "apple-notes-add": {
+      const note = await hub.apple.createNote({ title: intent.title, body: intent.body });
+      return `Apple 메모 저장 완료 · [${note.folder}] ${note.name}`;
+    }
+    case "doc-search": {
+      const list = hub.docs.list({ query: intent.query, limit: 8 });
+      if (!list.length) return intent.query ? `문서 인박스에서 ‘${intent.query}’ 관련 문서를 찾지 못했습니다.` : "문서 인박스가 비어 있습니다. PDF·PPTX·Word 파일을 창이나 펫에 끌어다 놓아 보세요.";
+      return list.map((d) => `· #${d.num} [${d.kind.toUpperCase()}] ${d.title} — ${d.summary.slice(0, 120)}`).join("\n");
+    }
+    case "routines-list": {
+      const list = hub.proactive.listRoutines();
+      if (!list.length) return "등록된 능동 루틴이 없습니다.";
+      return list.map((r) => `· [${r.enabled ? "ON" : "OFF"}] ${r.title} (${formatRoutineSchedule(r.schedule)})`).join("\n");
+    }
+    case "routine-add": {
+      const created = hub.proactive.addRoutine(intent.routine);
+      return `능동 루틴 등록 완료 · ${created.title} (${formatRoutineSchedule(created.schedule)}) — 앱이 켜져 있는 동안 자동 실행됩니다.`;
+    }
     case "help":
-      return "‘지금 몇 시야’, ‘계산기 열어줘’, ‘볼륨 50’, ‘10분 타이머 맞춰줘’, ‘기억해줘: ...’, ‘지금 화면 뭐야’, ‘파일럿 모드 ...’, ‘센티넬 모드’를 입력하거나 마이크 버튼으로 말해 보세요.";
+      return "‘오늘 일정 알려줘’, ‘내일 오후 3시 팀 미팅 캘린더에 잡아줘’, ‘할 일에 과제 제출 추가해 줘’, ‘매일 아침 8시 30분에 브리핑해 줘’, ‘지금 화면 뭐야’, ‘10분 타이머’ 등을 입력하거나 PDF·링크를 창/펫에 끌어다 놓아 보세요.";
     case "time": {
       const now = new Date();
       return `현재 시각은 ${now.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}입니다.`;
@@ -425,12 +487,16 @@ function handlers(): Record<string, Handler> {
       knowledgeStats: hub.knowledge.stats(),
       skillCount: hub.skills.list().filter((s) => s.enabled).length,
       linkCount: hub.links.list().length,
+      docCount: hub.docs.list().length,
       newsCount: hub.news.stats().total,
       linkCategories: LINK_CATEGORIES,
       blueprintCount: hub.builder.list().length,
       googleStatus: hub.google.getStatus(),
       githubStatus: hub.github.getStatus(),
       evolutionStatus: hub.evolution.status(),
+      mcpCatalog: hub.mcpCatalog(),
+      proactiveStatus: hub.proactive.status(),
+      routines: hub.proactive.listRoutines(),
       petVisible: Boolean(petWin && !petWin.isDestroyed() && petWin.isVisible()),
       remoteStatus: {
         gatewayRunning: remoteGateway?.running ?? false,
@@ -941,6 +1007,168 @@ function handlers(): Record<string, Handler> {
       await syncRemoteServices();
       return telegramChannel?.status;
     },
+
+    // ───────── 진짜 개인 비서 업그레이드: GitHub MCP 도구함 · Apple 앱 · 문서 인박스 · 능동 루틴/클립보드 ─────────
+    mcpCatalogList: () => ({
+      presets: hub.mcpCatalog(),
+      custom: hub.cfg.sharedMcpServers ?? [],
+    }),
+    mcpPresetToggle: (id: string, enabled: boolean) => {
+      const next = structuredClone(hub.cfg);
+      next.mcpPresets = { ...(next.mcpPresets ?? {}), [String(id)]: Boolean(enabled) };
+      hub.updateConfig(next);
+      return hub.mcpCatalog();
+    },
+    mcpPresetApplyRecommended: () => {
+      const next = structuredClone(hub.cfg);
+      const map = { ...(next.mcpPresets ?? {}) };
+      for (const id of RECOMMENDED_PRESET_IDS) map[id] = true;
+      next.mcpPresets = map;
+      hub.updateConfig(next);
+      return hub.mcpCatalog();
+    },
+    mcpAddCustomServer: (input: { name: string; command: string; args: string[] }) => {
+      const name = String(input?.name ?? "").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+      const command = String(input?.command ?? "").trim();
+      const args = Array.isArray(input?.args) ? input.args.map((a) => String(a).trim()).filter(Boolean) : [];
+      if (!name || !command) throw new Error("서버 이름과 실행 명령(예: npx)을 입력하세요.");
+      const next = structuredClone(hub.cfg);
+      const server: SharedMcpServer = { name, command, args, env: [] };
+      next.sharedMcpServers = [...(next.sharedMcpServers ?? []).filter((s) => s.name !== name), server];
+      hub.updateConfig(next);
+      return next.sharedMcpServers;
+    },
+    mcpRemoveCustomServer: (name: string) => {
+      const next = structuredClone(hub.cfg);
+      next.sharedMcpServers = (next.sharedMcpServers ?? []).filter((s) => s.name !== String(name));
+      hub.updateConfig(next);
+      return next.sharedMcpServers;
+    },
+
+    appleOverview: (days = 3) => hub.apple.overview(Number(days) || 3),
+    appleAddEvent: (input: { title: string; naturalTime?: string; startIso?: string; location?: string }) => {
+      if (input.naturalTime?.trim()) {
+        const parsed = parseKoreanScheduleInput(`${input.naturalTime} ${input.title ?? ""}`);
+        if (!parsed) throw new Error("날짜/시간을 해석하지 못했습니다. 예: ‘내일 오후 3시 팀 미팅’");
+        return hub.apple.createCalendarEvent({ title: input.title?.trim() || parsed.title, start: parsed.start, end: parsed.end, location: input.location });
+      }
+      const start = input.startIso ? new Date(input.startIso) : new Date(Date.now() + 3600_000);
+      return hub.apple.createCalendarEvent({ title: input.title || "새 일정", start, location: input.location });
+    },
+    appleAddReminder: (input: { name: string; body?: string; dueIso?: string }) =>
+      hub.apple.addReminder({ name: String(input?.name ?? ""), body: input?.body, due: input?.dueIso ? new Date(input.dueIso) : undefined }),
+    appleAddNote: (input: { title: string; body: string }) =>
+      hub.apple.createNote({ title: String(input?.title ?? "ACP Hub 메모"), body: String(input?.body ?? "") }),
+    appleSearchNotes: (query = "") => hub.apple.searchNotes(String(query ?? ""), 15),
+
+    docList: (filter?: { query?: string; kind?: string }) => hub.docs.list(filter),
+    docRead: (id: string) => hub.docs.readFullMarkdown(String(id)),
+    docRemove: (id: string) => hub.docs.remove(String(id)),
+    docAsk: (id: string, question: string) => hub.docs.ask(String(id), String(question ?? "")),
+    docIngestFile: (filePath: string, memo?: string) => hub.docs.ingestFile(String(filePath), { memo }),
+    docIngestFiles: async (filePaths: string[], memo?: string) => {
+      const results = [];
+      const errors = [];
+      for (const fp of (filePaths || []).slice(0, 8)) {
+        try {
+          results.push(await hub.docs.ingestFile(String(fp), { memo }));
+        } catch (e) {
+          errors.push(`${path.basename(String(fp))}: ${(e as Error).message}`);
+        }
+      }
+      return { items: results, errors };
+    },
+    docPickAndIngest: async () => {
+      const r = await dialog.showOpenDialog(win!, {
+        title: "문서 인박스에 추가할 파일 선택",
+        properties: ["openFile", "multiSelections"],
+        filters: [
+          { name: "문서 · 코드 · 이미지", extensions: ["pdf", "pptx", "docx", "doc", "xlsx", "rtf", "html", "md", "txt", "csv", "json", "ts", "js", "py", "png", "jpg", "jpeg", "webp"] },
+          { name: "모든 파일", extensions: ["*"] },
+        ],
+      });
+      if (r.canceled || !r.filePaths.length) return { items: [], errors: [] };
+      const items = [];
+      const errors = [];
+      for (const fp of r.filePaths.slice(0, 8)) {
+        try {
+          items.push(await hub.docs.ingestFile(fp));
+        } catch (e) {
+          errors.push(`${path.basename(fp)}: ${(e as Error).message}`);
+        }
+      }
+      return { items, errors };
+    },
+
+    proactiveStatus: () => hub.proactive.status(),
+    proactiveSetConfig: (patch: Partial<ProactiveConfig>) => {
+      const next = structuredClone(hub.cfg);
+      next.proactive = { ...next.proactive, ...patch };
+      hub.updateConfig(next);
+      hub.proactive.startScheduler();
+      rebuildTrayMenu();
+      return hub.proactive.status();
+    },
+    proactiveDismiss: (id?: string) => {
+      hub.proactive.dismissSuggestion(id);
+      return true;
+    },
+    proactiveAccept: async (id?: string) => {
+      const sug = hub.proactive.getActiveSuggestion();
+      if (!sug || (id && sug.id !== id)) throw new Error("처리할 능동 제안이 없습니다.");
+      hub.proactive.dismissSuggestion(sug.id);
+      if (sug.action === "curate-link") {
+        const { urls, memo } = extractUrlsAndMemo(sug.payload);
+        const items = await hub.links.curateUrls(urls, { memo });
+        for (const link of items) {
+          hub.knowledge.recordLinkWork(link);
+          send({ type: "linkSaved", link });
+        }
+        return {
+          openTab: "links",
+          reply: items.map((l) => `자료함 #${l.num} 저장 완료 · [${l.category}] ${l.title}\n${l.summary}`).join("\n\n"),
+        };
+      }
+      if (sug.action === "add-schedule") {
+        const parsed = parseKoreanScheduleInput(sug.payload);
+        if (!parsed) throw new Error("일정 날짜/시간을 해석하지 못했습니다.");
+        const ev = await hub.apple.createCalendarEvent({ title: parsed.title, start: parsed.start, end: parsed.end });
+        return { reply: `Apple 캘린더 등록 완료 · [${ev.calendar}] ${ev.title} (${new Date(ev.start).toLocaleString("ko-KR")})` };
+      }
+      if (sug.action === "diagnose-error") {
+        const r = await hub.brain.chat([
+          { role: "system", content: "오류 로그와 스택트레이스를 보고 1) 핵심 원인, 2) 즉시 실행할 해결 방법 2~3가지를 한국어로 아주 간결하게 진단하라." },
+          { role: "user", content: sug.payload },
+        ]);
+        return { reply: `[스마트 클립보드 오류 진단 · ${r.provider}/${r.model}]\n${r.text}` };
+      }
+      if (sug.action === "summarize-ko") {
+        const r = await hub.brain.chat([
+          { role: "system", content: "영문 텍스트의 핵심 내용을 한국어 불릿 3줄로 정확하고 자연스럽게 번역·요약하라." },
+          { role: "user", content: sug.payload },
+        ]);
+        return { reply: `[스마트 클립보드 한국어 요약 · ${r.provider}/${r.model}]\n${r.text}` };
+      }
+      if (sug.action === "review-code") {
+        const r = await hub.brain.chat([
+          { role: "system", content: "코드 스니펫의 잠재 버그·보안 위험·개선 포인트를 한국어 3~4줄로 핵심만 리뷰하라." },
+          { role: "user", content: sug.payload },
+        ]);
+        return { reply: `[스마트 클립보드 빠른 코드 리뷰 · ${r.provider}/${r.model}]\n${r.text}` };
+      }
+      return { reply: sug.preview };
+    },
+    routinesList: () => hub.proactive.listRoutines(),
+    routinesAddNatural: (instruction: string, speak = false) => {
+      const parsed = parseRoutineText(String(instruction ?? ""));
+      if (!parsed) {
+        throw new Error("스케줄 형식을 이해하지 못했습니다. 예: ‘매일 아침 8시 30분에 오늘 일정 브리핑해 줘’, ‘매주 금요일 오후 6시에 주간 회고 써줘’, ‘2시간마다 뉴스 수집해 줘’");
+      }
+      return hub.proactive.addRoutine({ ...parsed, speak: Boolean(speak) });
+    },
+    routinesToggle: (id: string, enabled: boolean) => hub.proactive.toggleRoutine(String(id), Boolean(enabled)),
+    routinesRemove: (id: string) => hub.proactive.removeRoutine(String(id)),
+    routinesRunNow: (id: string) => hub.proactive.runRoutineNow(String(id)),
   };
 }
 
@@ -1016,6 +1244,66 @@ app.whenReady().then(() => {
   hub.evolution.syncAllSourcesToDb();
   hub.evolution.startScheduler();
 
+  // Heartbeat 능동 비서 루틴 실행기 연결 + 스마트 클립보드 워처 시작
+  hub.setRoutineExecutor(async (routine: HeartbeatRoutine) => {
+    let summary = "";
+    if (routine.actionKind === "morning-briefing") {
+      const data = await buildBriefingData(hub, timers.list());
+      hub.store.saveBriefing(localDay(), data.markdown);
+      void telegramChannel?.broadcastBriefing(data.markdown);
+      summary = `오늘 일정 ${data.appleEvents.length}건 · 미리알림 ${data.appleReminders.length}건 · AI 뉴스 ${data.kpis.newsTotal}건 · 평균 구독 잔여 ${data.kpis.avgQuotaPct}%`;
+    } else if (routine.actionKind === "daily-review") {
+      const data = await buildBriefingData(hub, timers.list());
+      const content = `일일 회고 (${data.day})\n세션 ${data.kpis.sessions24h}건 · 회의 ${data.kpis.councils24h}건 · 링크 ${data.kpis.linksTotal}건 · 문서 ${data.kpis.docsTotal}건\n\n${data.markdown.slice(0, 3000)}`;
+      hub.evolution.recordInsight({ title: `일일 회고 · ${data.day}`, content, category: "workflow", tags: ["daily-review"], source: "routine", zone: "personal" });
+      summary = `일일 회고 저장 완료 (세션 ${data.kpis.sessions24h}건 · 프로젝트 ${data.projects.length}개)`;
+    } else if (routine.actionKind === "weekly-recap") {
+      const data = await buildBriefingData(hub, timers.list());
+      const playbooks = hub.evolution.listPlaybooks({ activeOnly: true, limit: 8 });
+      const content = `주간 리포트 (${data.day})\n활성 Playbook ${playbooks.length}건 · 누적 지식 ${data.kpis.knowledgeTotal}건\n\n${playbooks.map((p) => `- ${p.title}: ${p.rule}`).join("\n")}`;
+      hub.evolution.recordInsight({ title: `주간 성장 리포트 · ${data.day}`, content, category: "workflow", tags: ["weekly-recap"], source: "routine", zone: "personal" });
+      summary = `주간 리포트 저장 완료 (Playbook ${playbooks.length}규칙 · 지식 ${data.kpis.knowledgeTotal}건)`;
+    } else if (routine.actionKind === "evolve") {
+      const c = await hub.evolution.runCycle("scheduled");
+      summary = c.summary;
+    } else {
+      const prompt = routine.prompt || routine.title;
+      const localReply = await assistantText(prompt).catch(() => undefined);
+      if (localReply) {
+        summary = localReply.slice(0, 260);
+      } else {
+        const r = await hub.brain.chat([
+          { role: "system", content: `${hub.cfg.userProfile}\n정기 비서 루틴 요청에 한국어로 간결하게 보고하라.` },
+          { role: "user", content: prompt },
+        ]);
+        summary = r.text.slice(0, 260);
+      }
+      hub.evolution.recordInsight({ title: `루틴 · ${routine.title}`, content: summary, category: "workflow", tags: ["routine"], source: "routine", zone: "personal" });
+    }
+    if (hub.cfg.proactive.desktopNotifications && Notification.isSupported()) {
+      const n = new Notification({ title: `ACP Hub 루틴 · ${routine.title}`, body: summary.slice(0, 180) });
+      n.on("click", showWindow);
+      n.show();
+    }
+    if (routine.speak || hub.cfg.proactive.speakRoutines) {
+      void hub.speaker.speak(`${routine.title}. ${summary.slice(0, 240)}`, hub.cfg.voice).catch(() => undefined);
+    }
+    return summary;
+  });
+  hub.proactive.startScheduler();
+  void Promise.resolve(clipboard.readText())
+    .then((txt) => hub.proactive.seedClipboard(String(txt ?? "")))
+    .catch(() => undefined);
+  clipboardPollTimer = setInterval(() => {
+    if (!hub?.cfg.proactive?.clipboardWatch) return;
+    void Promise.resolve(clipboard.readText())
+      .then((txt) => {
+        if (txt) hub.proactive.inspectClipboard(String(txt));
+      })
+      .catch(() => undefined);
+  }, 1500);
+  clipboardPollTimer.unref?.();
+
   const h = handlers();
 
   ipcMain.handle("hub", async (event, method: string, ...args: unknown[]) => {
@@ -1080,6 +1368,7 @@ app.on("before-quit", () => {
   globalShortcut.unregisterAll();
   clearInterval(briefingTimer);
   clearInterval(quotaPollTimer);
+  clearInterval(clipboardPollTimer);
   remoteGateway?.stop();
   telegramChannel?.stop();
   activity?.stop();

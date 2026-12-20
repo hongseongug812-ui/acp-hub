@@ -7,18 +7,22 @@ import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import * as net from "node:net";
 import { AssistantTimers, parseAssistantText } from "../src/core/assistant.js";
+import { escapeAppleScriptString, parseKoreanScheduleInput } from "../src/core/apple.js";
 import { analyzeComplexity, defaultBrainConfig, HybridBrain, pickBestOllamaModel } from "../src/core/brain.js";
 import { buildBriefing, buildBriefingData } from "../src/core/briefing.js";
+import { DocInbox } from "../src/core/docInbox.js";
 import { GitHubWorkspace } from "../src/core/github.js";
 import { GoogleWorkspace, parseGoogleCredentialsJson } from "../src/core/google.js";
 import { Hub } from "../src/core/hub.js";
 import { KnowledgeFlywheel } from "../src/core/knowledge.js";
 import { detectPlatform, extractUrlsAndMemo, LinkVault, shouldAutoCurateLinks } from "../src/core/links.js";
+import { buildPresetMcpServers, listMcpPresetStatuses, RECOMMENDED_PRESET_IDS } from "../src/core/mcpCatalog.js";
 import { compactTranscript, MemoryStore } from "../src/core/memory.js";
 import { classifyNewsItem, NewsRadar, parseRssOrAtom } from "../src/core/news.js";
 import { prepareOrchestratedPrompt } from "../src/core/orchestrator.js";
 import { isRiskyPilotAction, isSensitivePilotAction, PilotController } from "../src/core/pilot.js";
 import { PolicyEngine } from "../src/core/policy.js";
+import { classifyClipboardText, defaultProactiveConfig, evaluateRoutineDue, parseRoutineText, ProactiveEngine } from "../src/core/proactive.js";
 import { AgentQuotaTracker, parseRateLimitResetMinutes } from "../src/core/quotas.js";
 import { lineDiff } from "../src/core/diff.js";
 import { PhoneLink, RemoteGateway } from "../src/core/remote.js";
@@ -1276,4 +1280,97 @@ test("백그라운드 자가 발전 엔진 & SQLite FTS5 통합 뇌 DB: 인덱�
   } finally {
     evoHub.shutdown();
   }
+});
+
+test("진짜 개인 비서 4종: GitHub MCP 도구함 · Apple 자연어 일정 · 문서 인박스 · 스마트 클립보드/Heartbeat 루틴", async () => {
+  // 1) GitHub MCP 도구함 프리셋 & 서버 생성
+  const presetMap: Record<string, boolean> = {};
+  for (const id of RECOMMENDED_PRESET_IDS) presetMap[id] = true;
+  const statuses = listMcpPresetStatuses(presetMap, "darwin", (bin) => bin === "npx");
+  assert.ok(statuses.some((s) => s.id === "playwright" && s.ready));
+  assert.ok(statuses.some((s) => s.id === "context7" && s.ready));
+  assert.ok(statuses.some((s) => s.id === "apple-mcp" && s.ready));
+  const servers = buildPresetMcpServers(presetMap, "darwin", (bin) => bin === "npx");
+  assert.ok(servers.some((s) => s.name === "gh_playwright" && "command" in s && s.command === "npx"));
+
+  // 2) Apple 네이티브 자연어 일정 파싱 & AppleScript 안전 이스케이프
+  const refNow = new Date(2026, 11, 20, 10, 0, 0);
+  const sched = parseKoreanScheduleInput("내일 오후 3시 30분 디자인 리뷰 캘린더에 잡아줘", refNow);
+  assert.ok(sched);
+  assert.equal(sched.start.getDate(), 21);
+  assert.equal(sched.start.getHours(), 15);
+  assert.equal(sched.start.getMinutes(), 30);
+  assert.match(sched.title, /디자인 리뷰/);
+  assert.equal(escapeAppleScriptString('hi "world"\nline2'), 'hi \\"world\\"\\nline2');
+  assert.equal(parseAssistantText("오늘 일정 알려줘")?.type, "apple-calendar-list");
+  assert.equal(parseAssistantText("할 일에 리포트 제출 추가해 줘")?.type, "apple-reminders-add");
+  assert.equal(parseAssistantText("메모에 아이디어: 3D 스카이라인 적어줘")?.type, "apple-notes-add");
+
+  // 3) 스마트 클립보드 분류기 (비밀정보 차단 + 링크·에러·일정·영문 감지)
+  assert.equal(classifyClipboardText("OPENAI_API_KEY=sk-testsecretkey1234567890abcdef"), undefined, "API 키 복사 시 절대 캡처하지 않음");
+  assert.equal(classifyClipboardText("인증번호 482910 입력하세요"), undefined, "OTP 복사 시 절대 캡처하지 않음");
+  assert.equal(classifyClipboardText("https://www.threads.com/@dev/post/ABC123")?.action, "curate-link");
+  assert.equal(classifyClipboardText("TypeError: Cannot read properties of undefined\n    at main.js:42:10")?.action, "diagnose-error");
+  assert.equal(classifyClipboardText("내일 오후 4시 팀 미팅 회의실에서 진행", refNow)?.action, "add-schedule");
+  assert.equal(
+    classifyClipboardText("Model Context Protocol connects AI agents to desktop tools."),
+    undefined,
+  ); // 짧은 영문 문장은 무시하고 160자 이상일 때만 long-english 감지
+  assert.equal(
+    classifyClipboardText(
+      "Model Context Protocol enables AI agents to securely connect with local desktop tools, browsers, calendars, documents, and persistent knowledge databases across every daily workflow without vendor lock-in.",
+    )?.action,
+    "summarize-ko",
+  );
+
+  // 4) Heartbeat 반복 루틴 자연어 파싱 · 중복 방지 · 실행 이력
+  const rDaily = parseRoutineText("매일 아침 8시 30분에 오늘 일정이랑 뉴스 브리핑해 줘");
+  assert.ok(rDaily && rDaily.schedule.type === "daily" && rDaily.schedule.time === "08:30" && rDaily.actionKind === "morning-briefing");
+  const rWeekly = parseRoutineText("매주 금요일 오후 6시에 주간 회고 정리해 줘");
+  assert.ok(rWeekly && rWeekly.schedule.type === "weekly" && rWeekly.schedule.weekday === 5 && rWeekly.schedule.time === "18:00");
+  const rInterval = parseRoutineText("2시간마다 AI 뉴스 수집해 줘");
+  assert.ok(rInterval && rInterval.schedule.type === "interval" && rInterval.schedule.everyMinutes === 120);
+  assert.equal(parseAssistantText("매일 아침 9시에 오늘 일정 정리해 줘")?.type, "routine-add");
+
+  const proDir = fs.mkdtempSync(path.join(tmp, "pro-"));
+  const ran: string[] = [];
+  const suggestions: unknown[] = [];
+  const pro = new ProactiveEngine(
+    proDir,
+    () => defaultProactiveConfig(),
+    async (rt) => {
+      ran.push(rt.id);
+      return `완료:${rt.title}`;
+    },
+    (sug) => { if (sug) suggestions.push(sug); },
+    () => undefined,
+  );
+  const customR = pro.addRoutine(rDaily);
+  const dueTime = new Date(2026, 11, 20, 8, 30, 5);
+  assert.equal(evaluateRoutineDue(customR, dueTime).due, true);
+  await pro.runRoutineNow(customR.id, evaluateRoutineDue(customR, dueTime).runKey);
+  const afterRun = pro.listRoutines().find((x) => x.id === customR.id)!;
+  assert.equal(afterRun.lastStatus, "ok");
+  assert.equal(evaluateRoutineDue(afterRun, dueTime).due, false, "같은 날짜/시각 중복 실행 방지");
+  assert.ok(ran.includes(customR.id));
+  assert.ok(pro.inspectClipboard("https://github.com/microsoft/playwright-mcp"));
+  assert.equal(pro.inspectClipboard("https://github.com/microsoft/playwright-mcp"), undefined, "동일 클립보드 중복 제안 방지");
+  assert.equal(suggestions.length, 1);
+
+  // 5) 문서 인박스: Markdown/HTML 추출 + .env 차단 + Obsidian & 검색
+  const docDir = fs.mkdtempSync(path.join(tmp, "docs-"));
+  const obsDocs = fs.mkdtempSync(path.join(tmp, "obs-docs-"));
+  const sampleMd = path.join(docDir, "architecture-guide.md");
+  fs.writeFileSync(sampleMd, "# 개인 비서 아키텍처\n\nMCP 서버와 SQLite FTS5 뇌 DB를 결합하면 에이전트가 문서를 즉시 기억합니다.\n", "utf8");
+  const secretEnv = path.join(docDir, ".env");
+  fs.writeFileSync(secretEnv, "SECRET=1234", "utf8");
+
+  const recorded: string[] = [];
+  const inbox = new DocInbox(docDir, undefined, () => obsDocs, (d) => recorded.push(d.id));
+  const ingested = await inbox.ingestFile(sampleMd, { useAi: false });
+  assert.equal(ingested.num, 1);
+  assert.ok(ingested.obsidianPath && fs.existsSync(ingested.obsidianPath));
+  assert.equal(recorded.length, 1);
+  assert.equal(inbox.list({ query: "FTS5" }).length, 1);
+  await assert.rejects(() => inbox.ingestFile(secretEnv, { useAi: false }), /민감 파일/);
 });

@@ -5,12 +5,15 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { genericMacRequest, genericMacTools, macActions, macRequest, type MacRequest } from "./mac.js";
+import type { AppleNativeBridge } from "./apple.js";
+import type { DocInbox } from "./docInbox.js";
 import type { SelfEvolutionEngine } from "./evolution.js";
 import type { GitHubWorkspace } from "./github.js";
 import type { GoogleWorkspace } from "./google.js";
 import type { KnowledgeFlywheel } from "./knowledge.js";
 import type { LinkVault } from "./links.js";
 import type { NewsRadar } from "./news.js";
+import { formatRoutineSchedule, parseRoutineText, type ProactiveEngine } from "./proactive.js";
 
 type Execute = (request: MacRequest, signal: AbortSignal) => Promise<string>;
 export interface ExtraMcpContext {
@@ -20,6 +23,9 @@ export interface ExtraMcpContext {
   knowledge?: KnowledgeFlywheel;
   news?: NewsRadar;
   evolution?: SelfEvolutionEngine;
+  apple?: AppleNativeBridge;
+  docs?: DocInbox;
+  proactive?: ProactiveEngine;
   onGitHubChanged?: () => void;
   approveExternalWrite?: (summary: string, reason: string, detail: string, signal: AbortSignal) => Promise<boolean>;
 }
@@ -390,6 +396,146 @@ export class MacMcp {
             ? files.map((f) => `[${f.kind.toUpperCase()}] ${f.name} — ${f.webViewLink ?? f.id}`).join("\n")
             : "검색된 Google Drive 파일이 없습니다.";
           return { content: [{ type: "text" as const, text }] };
+        });
+      }
+
+      // 7) macOS 네이티브 Apple 앱 브릿지 (캘린더 · 미리알림 · 메모 — Google OAuth 불필요)
+      if (extraCtx?.apple?.supported) {
+        const apple = extraCtx.apple;
+        mcp.registerTool("apple_calendar_today", {
+          description: "Read upcoming events from the user's macOS Apple Calendar (no OAuth required).",
+          inputSchema: { days: z.number().optional() },
+        }, async ({ days }) => {
+          const evs = await apple.listUpcomingEvents(days ?? 3);
+          const text = evs.length
+            ? evs.map((e) => `- [${e.calendar}] ${e.title} · ${e.start.slice(0, 16).replace("T", " ")}${e.location ? ` (${e.location})` : ""}`).join("\n")
+            : "예정된 Apple 캘린더 일정이 없습니다.";
+          return { content: [{ type: "text" as const, text }] };
+        });
+        mcp.registerTool("apple_calendar_create", {
+          description: "Create an event in the user's macOS Apple Calendar. Requires user approval.",
+          inputSchema: { title: z.string(), startIso: z.string(), endIso: z.string().optional(), location: z.string().optional(), notes: z.string().optional() },
+        }, async (input, extra) => {
+          const sig = AbortSignal.any([controller.signal, extra.signal]);
+          const ok = extraCtx.approveExternalWrite
+            ? await extraCtx.approveExternalWrite(
+                `Apple 캘린더 일정 추가 · ${input.title}`,
+                "macOS Apple 캘린더에 새 일정을 직접 생성합니다.",
+                `제목: ${input.title}\n시작: ${input.startIso}${input.location ? `\n장소: ${input.location}` : ""}`,
+                sig,
+              )
+            : true;
+          if (!ok) return { isError: true, content: [{ type: "text" as const, text: "사용자가 일정 등록을 거부했습니다." }] };
+          const ev = await apple.createCalendarEvent({
+            title: input.title,
+            start: new Date(input.startIso),
+            end: input.endIso ? new Date(input.endIso) : undefined,
+            location: input.location,
+            notes: input.notes,
+          });
+          return { content: [{ type: "text" as const, text: `Apple 캘린더 등록 완료: [${ev.calendar}] ${ev.title} (${ev.start})` }] };
+        });
+        mcp.registerTool("apple_reminders_list", {
+          description: "List incomplete tasks in the user's macOS Apple Reminders.",
+          inputSchema: { limit: z.number().optional() },
+        }, async ({ limit }) => {
+          const items = await apple.listReminders(limit ?? 20);
+          const text = items.length
+            ? items.map((r) => `- [${r.list}] ${r.name}${r.due ? ` (마감 ${r.due.slice(0, 10)})` : ""}`).join("\n")
+            : "미완료 Apple 미리알림이 없습니다.";
+          return { content: [{ type: "text" as const, text }] };
+        });
+        mcp.registerTool("apple_reminders_add", {
+          description: "Add a new task to macOS Apple Reminders. Requires user approval.",
+          inputSchema: { name: z.string(), body: z.string().optional(), dueIso: z.string().optional() },
+        }, async (input, extra) => {
+          const sig = AbortSignal.any([controller.signal, extra.signal]);
+          const ok = extraCtx.approveExternalWrite
+            ? await extraCtx.approveExternalWrite(
+                `Apple 미리알림 추가 · ${input.name}`,
+                "macOS Apple 미리알림에 새 할 일을 추가합니다.",
+                `할 일: ${input.name}${input.dueIso ? `\n마감: ${input.dueIso}` : ""}${input.body ? `\n메모: ${input.body}` : ""}`,
+                sig,
+              )
+            : true;
+          if (!ok) return { isError: true, content: [{ type: "text" as const, text: "사용자가 미리알림 추가를 거부했습니다." }] };
+          const item = await apple.addReminder({ name: input.name, body: input.body, due: input.dueIso ? new Date(input.dueIso) : undefined });
+          return { content: [{ type: "text" as const, text: `Apple 미리알림 추가 완료: [${item.list}] ${item.name}` }] };
+        });
+        mcp.registerTool("apple_notes_search", {
+          description: "Search or list recent notes from macOS Apple Notes.",
+          inputSchema: { query: z.string().optional(), limit: z.number().optional() },
+        }, async ({ query, limit }) => {
+          const notes = await apple.searchNotes(query ?? "", limit ?? 10);
+          const text = notes.length
+            ? notes.map((n) => `- [${n.folder}] ${n.name} (${n.modified.slice(0, 10)})\n  ${n.snippet}`).join("\n\n")
+            : "일치하는 Apple 메모가 없습니다.";
+          return { content: [{ type: "text" as const, text }] };
+        });
+        mcp.registerTool("apple_notes_create", {
+          description: "Create a note in macOS Apple Notes. Requires user approval.",
+          inputSchema: { title: z.string(), body: z.string() },
+        }, async (input, extra) => {
+          const sig = AbortSignal.any([controller.signal, extra.signal]);
+          const ok = extraCtx.approveExternalWrite
+            ? await extraCtx.approveExternalWrite(
+                `Apple 메모 작성 · ${input.title}`,
+                "macOS Apple 메모 앱에 새 노트를 생성합니다.",
+                `제목: ${input.title}\n\n${input.body.slice(0, 400)}`,
+                sig,
+              )
+            : true;
+          if (!ok) return { isError: true, content: [{ type: "text" as const, text: "사용자가 메모 작성을 거부했습니다." }] };
+          const n = await apple.createNote(input);
+          return { content: [{ type: "text" as const, text: `Apple 메모 저장 완료: [${n.folder}] ${n.name}` }] };
+        });
+      }
+
+      // 8) 로컬 문서 인박스 (PDF · PPTX · DOCX · XLSX · 이미지) MCP 도구
+      if (extraCtx?.docs) {
+        const docs = extraCtx.docs;
+        mcp.registerTool("docs_search", {
+          description: "Search PDFs, PPTX slides, Word/Excel files, and images dropped into the ACP Hub Doc Inbox.",
+          inputSchema: { query: z.string().optional(), kind: z.enum(["pdf", "office", "image", "code", "text"]).optional() },
+        }, async ({ query, kind }) => {
+          const list = docs.list({ query, kind, limit: 12 });
+          const text = list.length
+            ? list.map((d) => `#${d.num} [${d.kind.toUpperCase()}] ${d.title} (id=${d.id}, ${d.fileName})\n  요약: ${d.summary}`).join("\n\n")
+            : "문서 인박스에 일치하는 문서가 없습니다.";
+          return { content: [{ type: "text" as const, text }] };
+        });
+        mcp.registerTool("docs_read", {
+          description: "Read the extracted Markdown content of a document in the ACP Hub Doc Inbox by id.",
+          inputSchema: { id: z.string() },
+        }, async ({ id }) => {
+          const md = docs.readFullMarkdown(id);
+          return { content: [{ type: "text" as const, text: md.slice(0, 12_000) }] };
+        });
+      }
+
+      // 9) Heartbeat 능동 루틴 스케줄러 MCP 도구
+      if (extraCtx?.proactive) {
+        const pro = extraCtx.proactive;
+        mcp.registerTool("routines_list", {
+          description: "List scheduled proactive Heartbeat assistant routines.",
+          inputSchema: {},
+        }, async () => {
+          const list = pro.listRoutines();
+          const text = list.length
+            ? list.map((r) => `- [${r.enabled ? "ON" : "OFF"}] ${r.title} (${formatRoutineSchedule(r.schedule)}) · id=${r.id}`).join("\n")
+            : "등록된 루틴이 없습니다.";
+          return { content: [{ type: "text" as const, text }] };
+        });
+        mcp.registerTool("routines_add", {
+          description: "Register a recurring proactive routine from a Korean natural-language schedule (e.g., '매일 아침 8시 30분에 오늘 일정 브리핑해 줘').",
+          inputSchema: { instruction: z.string() },
+        }, async ({ instruction }) => {
+          const parsed = parseRoutineText(instruction);
+          if (!parsed) {
+            return { isError: true, content: [{ type: "text" as const, text: "스케줄 형식을 해석하지 못했습니다. 예: '매일 아침 8시 30분에 ...' 또는 '매주 금요일 오후 6시에 ...' 또는 '2시간마다 ...'" }] };
+          }
+          const created = pro.addRoutine(parsed);
+          return { content: [{ type: "text" as const, text: `능동 루틴 등록 완료: ${created.title} (${formatRoutineSchedule(created.schedule)})` }] };
         });
       }
 

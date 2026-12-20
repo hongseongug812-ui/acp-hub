@@ -78,6 +78,9 @@
     </div>
   </header>
   <nav id="tabs" popover>
+        <button data-tab="mcpHub"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#skill"/></svg>비서 도구함 · MCP<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="routines"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#timer"/></svg>능동 루틴 · 클립보드<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="docs"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#audit"/></svg>문서 인박스 (PDF·PPT)<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
         <button data-tab="evolution"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brain"/></svg>자가 발전 · 뇌 DB<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
         <button data-tab="news"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#spark"/></svg>AI·개발 뉴스 브레인<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
         <button data-tab="github"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#github"/></svg>깃허브 꾸미기<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
@@ -113,7 +116,10 @@
         <button data-station="session"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chat"/></svg><span>내 작업</span><kbd>2</kbd></button>
         <button data-station="council"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#council"/></svg><span>회의실</span><kbd>3</kbd></button>
         <button data-tab="briefing"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brief"/></svg><span>비주얼 브리핑</span></button>
-        <h2>브레인 · 스튜디오</h2>
+        <h2>개인 비서 · 스튜디오</h2>
+        <button data-tab="mcpHub"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#skill"/></svg><span>비서 도구함 · MCP</span><b class="badge" id="dockMcp" hidden></b></button>
+        <button data-tab="routines"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#timer"/></svg><span>능동 루틴 · 클립보드</span></button>
+        <button data-tab="docs"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#audit"/></svg><span>문서 인박스</span><b class="badge" id="dockDocs" hidden></b></button>
         <button data-tab="evolution"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brain"/></svg><span>자가 발전 · 뇌 DB</span><b class="badge" id="dockEvo" hidden></b></button>
         <button data-tab="news"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#spark"/></svg><span>AI 뉴스 브레인</span></button>
         <button data-tab="links"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#link"/></svg><span>링크 자료함</span><b class="badge" id="dockLinks" hidden></b></button>
@@ -155,7 +161,7 @@
           <div id="sentinelHud" hidden aria-label="센티넬 전술 관제 HUD">
             <div class="sentinelTopBar">
               <div class="sentinelBrand">
-                <span class="sentinelEmblem"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mask"/></svg></span>
+                <span class="sentinelEmblem"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg></span>
                 <div class="sentinelIdentity">
                   <strong>SENTINEL</strong>
                   <span id="sentinelActiveApp" class="meta"></span>
@@ -169,7 +175,7 @@
                 </button>
                 <button id="sentinelSpeakToggle" class="sceneAction" type="button" aria-pressed="true" title="센티넬 보고 시 자동 한국어 음성 브리핑">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#volume"/></svg>
-                  <span>음성 보고</span>
+                  <span>음성 보고 ON</span>
                 </button>
               </div>
             </div>
@@ -243,6 +249,16 @@
           </div>
         </section>
         <footer>
+          <div id="proactiveBanner" class="proactiveBanner" aria-live="polite" hidden>
+            <div class="proactiveText">
+              <strong id="proactiveTitle">스마트 클립보드 감지</strong>
+              <span id="proactivePreview" class="meta"></span>
+            </div>
+            <div class="row">
+              <button id="proactiveAcceptBtn" type="button" class="primary">실행</button>
+              <button id="proactiveDismissBtn" type="button" class="icon" title="닫기" aria-label="제안 닫기"><svg viewBox="0 0 24 24"><use href="#close"/></svg></button>
+            </div>
+          </div>
           <div id="chatApprovals" class="chatApprovals" aria-live="polite" hidden></div>
           <div id="assistantReply" role="status" hidden></div>
           <div class="composer">
@@ -268,10 +284,10 @@
             </div>
           </div>
           <nav class="shortcuts" aria-label="빠른 실행">
+            <button data-tab="mcpHub"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#skill"/></svg>비서 도구함 · MCP</button>
+            <button data-tab="routines"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#timer"/></svg>능동 루틴</button>
+            <button data-tab="docs"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#audit"/></svg>문서 인박스</button>
             <button data-tab="news"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#spark"/></svg>AI 뉴스 브레인</button>
-            <button data-tab="github"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#github"/></svg>깃허브 꾸미기</button>
-            <button data-tab="links"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#link"/></svg>스레드·인스타 자료함</button>
-            <button data-tab="builder"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#blocks"/></svg>프로젝트 분해 개발</button>
             <button data-tab="briefing"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brief"/></svg>비주얼 브리핑</button>
           </nav>
         </footer>
@@ -286,12 +302,15 @@
           <button class="hudRow" data-tab="tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chat"/></svg><span>활성 세션</span><b id="hudSessions">0</b></button>
           <button class="hudRow" data-tab="approvals"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg><span>승인 대기</span><b id="hudApprovals">0</b></button>
           <button class="hudRow" data-tab="links"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#link"/></svg><span>링크 자료함</span><b id="hudLinksCount">0</b></button>
+          <button class="hudRow" data-tab="docs"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#audit"/></svg><span>문서 인박스</span><b id="hudDocsCount">0</b></button>
           <button class="hudRow" data-tab="news"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#spark"/></svg><span>AI 뉴스 브레인</span><b id="hudNewsCount">0</b></button>
           <button class="hudRow" data-tab="memory"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#memory"/></svg><span>장기 기억</span><b id="hudMemories">0</b></button>
           <button class="hudRow" data-tab="skills"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#skill"/></svg><span>활성 스킬</span><b id="hudSkills">0</b></button>
         </section>
         <section class="hudSection">
-          <div class="hudHeading"><h2>Ultron 엔진</h2></div>
+          <div class="hudHeading"><h2>개인 비서 엔진</h2></div>
+          <button class="hudRow" data-tab="mcpHub"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#skill"/></svg><span>GitHub MCP</span><b id="hudMcpState">0개</b></button>
+          <button class="hudRow" data-tab="routines"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#timer"/></svg><span>능동 비서</span><b id="hudProactiveState">ON</b></button>
           <button class="hudRow" data-tab="evolution"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brain"/></svg><span>자가 발전 DB</span><b id="hudEvolutionState">ON</b></button>
           <button class="hudRow" data-tab="google"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cloud"/></svg><span>Google 5종</span><b id="hudGoogleState">설정</b></button>
           <button class="hudRow" data-tab="github"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#github"/></svg><span>GitHub 연동</span><b id="hudGithubState">설정</b></button>
@@ -328,6 +347,13 @@
     <input id="paletteInput" placeholder="명령, 공간 또는 작업을 검색하세요" aria-label="명령 검색" autocomplete="off">
     <ul id="paletteList" role="listbox"></ul>
   </dialog>
+  <div id="dropOverlay" class="dropOverlay" hidden>
+    <div class="dropCard">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#audit"/></svg>
+      <strong>여기에 파일을 놓아 문서 인박스에 흡수</strong>
+      <span>PDF · PPTX · DOCX · XLSX · 코드 · 이미지 → 자동 요약 · SQLite 뇌 DB · 옵시디언 저장</span>
+    </div>
+  </div>
   <div id="exploreHint" hidden>
     <button id="exitExplore"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#back"/></svg>작업 공간으로 <kbd>Esc</kbd></button>
     <div><strong id="walkRoom">NEXUS 상공</strong><span>WASD 비행 · 드래그 시점 · Space 상승 · Shift 가속 · Enter 구역 진입</span></div>

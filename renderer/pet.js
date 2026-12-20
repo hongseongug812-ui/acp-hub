@@ -25,6 +25,7 @@
   let lookX = 0, lookY = 0, targetX = 0, targetY = 0;
   let bubbleTimeout;
   let notice = null;
+  let pendingSuggestion = null;
 
   // 음성 녹음 (메인 렌더러와 동일한 16kHz PCM + 자동 무음 감지)
   let micStream = null;
@@ -422,9 +423,27 @@
     targetY = (e.offsetY - 38) * .18;
   });
   $("face").addEventListener("pointerleave", () => { targetX = targetY = 0; });
+  async function acceptPendingSuggestion() {
+    const sug = pendingSuggestion;
+    if (!sug) return;
+    pendingSuggestion = null;
+    paintBubble("비서 처리 중…");
+    try {
+      const res = await api.call("proactiveAccept", sug.id);
+      const firstLine = String(res?.reply || "완료했어요!").split("\n")[0].slice(0, 32);
+      showHappy(firstLine);
+    } catch (e) {
+      notify(`오류: ${String(e.message || e).slice(0, 24)}`, "warn");
+    }
+  }
+
   $("face").addEventListener("click", () => {
     if (sleeping) { setSleeping(false); return; }
+    if (pendingSuggestion) { void acceptPendingSuggestion(); return; }
     if (mode === "idle") showHappy("안녕하세요!");
+  });
+  $("bubble").addEventListener("click", () => {
+    if (pendingSuggestion) void acceptPendingSuggestion();
   });
   stage.addEventListener("dragover", (e) => {
     e.preventDefault();
@@ -439,10 +458,23 @@
     dropping = false;
     renderStatus();
   });
-  stage.addEventListener("drop", (e) => {
+  stage.addEventListener("drop", async (e) => {
     e.preventDefault();
     dropping = false;
     renderStatus();
+    const files = Array.from(e.dataTransfer?.files || []);
+    const paths = files.map((f) => api.getPathForFile?.(f) || "").filter(Boolean);
+    if (paths.length) {
+      paintBubble("문서 요약 중…");
+      try {
+        const res = await api.call("docIngestFiles", paths);
+        if (res?.items?.length) showHappy(`문서 #${res.items[0].num} 흡수 완료!`);
+        else if (res?.errors?.length) notify(res.errors[0].slice(0, 28), "warn");
+      } catch (err) {
+        notify(`오류: ${String(err.message || err).slice(0, 24)}`, "warn");
+      }
+      return;
+    }
     const dropped = e.dataTransfer?.getData("text/uri-list") || e.dataTransfer?.getData("text/plain") || "";
     if (dropped.trim()) void submitText(dropped.trim());
   });
@@ -506,7 +538,9 @@
     else if (building) mode = "busy";
     else mode = "idle";
     $("petRoot").dataset.mode = mode;
-    if (dropping) return paintBubble("놓으면 자료함에 저장", "ok");
+    $("petRoot").classList.toggle("hasSuggestion", Boolean(pendingSuggestion && mode === "idle"));
+    if (dropping) return paintBubble("놓으면 문서·링크 자동 흡수", "ok");
+    if (mode === "idle" && pendingSuggestion) return paintBubble(`💡 ${pendingSuggestion.ctaLabel} (클릭)`, "ok");
     if (mode === "idle" && notice) return paintBubble(notice.text, notice.cls);
     const labels = {
       idle: "대기 중", approval: `승인 대기 ${approvals}건`, pilot: "Pilot 실행 중",
@@ -530,6 +564,12 @@
     } else if (e.type === "linkSaved") {
       if (sleeping) setSleeping(false);
       showHappy(`자료함 #${e.link?.num ?? ""} 저장 완료`);
+    } else if (e.type === "docSaved") {
+      if (sleeping) setSleeping(false);
+      showHappy(`문서 #${e.doc?.num ?? ""} 뇌 DB 흡수!`);
+    } else if (e.type === "proactive") {
+      pendingSuggestion = e.suggestion || null;
+      if (pendingSuggestion && sleeping) setSleeping(false);
     } else if (e.type === "blueprint") {
       building = e.blueprint?.status === "building" ? e.blueprint.projectName : "";
       if (e.blueprint?.status === "done") showHappy(`개발 완료 · ${e.blueprint.projectName}`);

@@ -5,11 +5,13 @@ import { randomUUID } from "node:crypto";
 import { RequestError } from "@agentclientprotocol/sdk";
 import type * as acp from "@agentclientprotocol/sdk";
 import { AgentProcess } from "./agentProcess.js";
+import { AppleNativeBridge } from "./apple.js";
 import { ApprovalQueue, type ApprovalResult } from "./approvals.js";
 import { analyzeComplexity, HybridBrain } from "./brain.js";
 import { ProjectBuilder } from "./builder.js";
 import { createCheckpoint, isGitRepo, restoreCheckpoint } from "./checkpoint.js";
 import { lineDiff } from "./diff.js";
+import { DocInbox } from "./docInbox.js";
 import { Council } from "./council.js";
 import { loadConfig, saveConfig } from "./config.js";
 import { SelfEvolutionEngine } from "./evolution.js";
@@ -18,11 +20,13 @@ import { GoogleWorkspace } from "./google.js";
 import { CostTracker, LoopGuard } from "./guards.js";
 import { KnowledgeFlywheel } from "./knowledge.js";
 import { LinkVault } from "./links.js";
+import { buildPresetMcpServers, listMcpPresetStatuses } from "./mcpCatalog.js";
 import { compactTranscript, MemoryStore } from "./memory.js";
 import { NewsRadar } from "./news.js";
 import { prepareOrchestratedPrompt, type OrchestrationMode } from "./orchestrator.js";
 import { PilotController } from "./pilot.js";
 import { matchesDenyPath, PolicyEngine, realResolve, type Verdict } from "./policy.js";
+import { ProactiveEngine, type HeartbeatRoutine } from "./proactive.js";
 import { AgentQuotaTracker, parseRateLimitResetMinutes } from "./quotas.js";
 import { PhoneLink } from "./remote.js";
 import { detectPromptInjection, scrubSensitiveData, wrapUntrustedData } from "./security.js";
@@ -94,6 +98,10 @@ export class Hub extends EventEmitter {
   readonly quotas: AgentQuotaTracker;
   readonly builder: ProjectBuilder;
   readonly evolution: SelfEvolutionEngine;
+  readonly apple: AppleNativeBridge;
+  readonly docs: DocInbox;
+  readonly proactive: ProactiveEngine;
+  private routineExecutor?: (routine: HeartbeatRoutine) => Promise<string>;
   private policy: PolicyEngine;
   private terminals = new TerminalManager();
   private costs = new CostTracker();
@@ -138,6 +146,37 @@ export class Hub extends EventEmitter {
       isUserBusy: () => [...this.sessions.values()].some((rt) => rt.running),
       onEvent: (status, cycle) => this.emitEvent({ type: "evolution", status, cycle }),
     });
+    this.apple = new AppleNativeBridge();
+    this.docs = new DocInbox(
+      dataDir,
+      this.brain,
+      () => this.obsidianVault(),
+      (doc, content) => {
+        this.evolution.recordInsight({
+          title: `문서 · ${doc.title}`,
+          content: `${doc.summary}\n\n${doc.keyPoints.map((p) => `- ${p}`).join("\n")}\n\n${content.slice(0, 3500)}`,
+          category: "general",
+          tags: ["doc", doc.kind, ...doc.tags],
+          source: "doc-inbox",
+          zone: "personal",
+        });
+        this.emitEvent({ type: "docSaved", doc });
+      },
+    );
+    this.proactive = new ProactiveEngine(
+      dataDir,
+      () => this.cfg.proactive,
+      async (routine) => {
+        if (this.routineExecutor) return this.routineExecutor(routine);
+        if (routine.actionKind === "evolve") {
+          const c = await this.evolution.runCycle("scheduled");
+          return c.summary;
+        }
+        return `${routine.title} 실행 완료`;
+      },
+      (suggestion) => this.emitEvent({ type: "proactive", suggestion }),
+      (routines) => this.emitEvent({ type: "routines", routines }),
+    );
     this.policy = new PolicyEngine(() => this.cfg.policy);
     this.approvals = new ApprovalQueue(
       (request) => this.emitEvent({ type: "approval", request }),
@@ -166,6 +205,16 @@ export class Hub extends EventEmitter {
       (target, decision, reason) => this.audit(undefined, "pilot", target, decision, reason),
     );
     for (const s of this.store.listSessions()) this.costs.seed(s.id, s.costUsd);
+  }
+
+  /** Electron 메인에서 Heartbeat 루틴 실행기를 연결한다 (브리핑·알림·음성 포함) */
+  setRoutineExecutor(fn: (routine: HeartbeatRoutine) => Promise<string>) {
+    this.routineExecutor = fn;
+  }
+
+  /** GitHub 원클릭 MCP 도구함 상태 목록 */
+  mcpCatalog() {
+    return listMcpPresetStatuses(this.cfg.mcpPresets);
   }
 
   private emitEvent(e: HubEvent) {
@@ -313,6 +362,27 @@ export class Hub extends EventEmitter {
           "## 자가 발전 플레이북 · 최신 인사이트 (SQLite FTS5 뇌 DB)",
           evoBlock,
           "(더 자세한 과거 지식·뉴스·함정이 필요하면 brain_db_search 도구로 통합 SQLite 뇌 DB를 검색하고, 새로운 핵심 교훈을 발견하면 brain_db_record_insight로 저장하라.)",
+        );
+      }
+      const recentDocs = this.docs.list({ limit: 4 });
+      if (recentDocs.length) {
+        parts.push(
+          "## 문서 인박스 (PDF · PPTX · Word · 이미지)",
+          ...recentDocs.map((d) => `- #${d.num} [${d.kind.toUpperCase()}] ${d.title} (id=${d.id}): ${d.summary.slice(0, 140)}`),
+          "(전체 본문이 필요하면 docs_search / docs_read MCP 도구를 사용하라.)",
+        );
+      }
+      if (this.apple.supported) {
+        parts.push(
+          "## macOS 네이티브 Apple 일상 앱 도구",
+          "apple_calendar_today, apple_calendar_create, apple_reminders_list, apple_reminders_add, apple_notes_search, apple_notes_create 및 routines_list, routines_add 도구로 사용자의 일정·할 일·메모·반복 루틴을 직접 보조할 수 있다.",
+        );
+      }
+      const activePresets = this.mcpCatalog().filter((p) => p.ready);
+      if (activePresets.length) {
+        parts.push(
+          "## 활성화된 GitHub 오픈소스 MCP 도구함",
+          ...activePresets.map((p) => `- ${p.name} (${p.repo}): ${p.description}`),
         );
       }
     }
@@ -540,6 +610,10 @@ export class Hub extends EventEmitter {
           { name: "GOOGLE_OAUTH_CLIENT_SECRET", value: g.clientSecret },
         ],
       });
+    }
+    // 원클릭 GitHub MCP 도구함에서 켜진 프리셋 서버 자동 주입
+    for (const preset of buildPresetMcpServers(this.cfg.mcpPresets, process.platform, (bin) => this.hasCommandInPath(bin))) {
+      out.push(preset as acp.McpServer);
     }
     return out;
   }
@@ -903,6 +977,9 @@ export class Hub extends EventEmitter {
         knowledge: this.knowledge,
         news: this.news,
         evolution: this.evolution,
+        apple: this.apple,
+        docs: this.docs,
+        proactive: this.proactive,
         onGitHubChanged: () => this.emitEvent({ type: "githubUpdated" }),
         approveExternalWrite: async (summary, reason, detail, signal) => {
           const rt = runtime();
@@ -1205,6 +1282,7 @@ export class Hub extends EventEmitter {
   }
 
   shutdown() {
+    this.proactive.stopScheduler();
     this.evolution.close();
     this.pilot.abort("허브 종료");
     this.speaker.stop();

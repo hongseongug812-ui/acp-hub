@@ -79,6 +79,12 @@
     }
   }
 
+  function sentinelIcon(name) {
+    const icon = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+    icon.append(svgEl("use", { href: "#" + name }));
+    return icon;
+  }
+
   function renderSentinelFeed(st) {
     const box = $("sentinelFeed");
     if (!box) return;
@@ -131,11 +137,11 @@
     }
     if (!nodes.length) {
       const empty = document.createElement("div");
-      empty.className = "sentinelEvent";
+      empty.className = "sentinelEmpty";
       const txt = document.createElement("div");
       txt.className = "sentinelEventText";
-      txt.textContent = "표시할 활동이 없습니다.";
-      empty.append(txt);
+      txt.textContent = "아직 활동이 없어요";
+      empty.append(sentinelIcon("history"), txt);
       nodes.push(empty);
     }
     box.replaceChildren(...nodes);
@@ -161,12 +167,9 @@
       : null;
 
     window.setSentinelTelemetry?.({
-      fuelPct,
+      fuelPct: quotas.length ? fuelPct : null,
       dbDocs: evo.counts?.totalDocs ?? 0,
-      approvals,
-      privacy,
       evolving: Boolean(evo.running),
-      activeApp,
     });
 
     if (hudMode !== "sentinel") return;
@@ -194,10 +197,11 @@
 
     const metrics = $("sentinelMetrics");
     if (metrics) {
-      const makeCard = (label, value, tone, sub, onClick) => {
+      const makeCard = (icon, label, value, tone, sub, onClick) => {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "sentinelStatBtn";
+        b.title = sub;
         const top = document.createElement("div");
         top.className = "sentinelStatTop";
         const s1 = document.createElement("span");
@@ -205,7 +209,7 @@
         const val = document.createElement("b");
         if (tone) val.className = tone;
         val.textContent = value;
-        top.append(s1, val);
+        top.append(sentinelIcon(icon), s1, val);
         const s2 = document.createElement("div");
         s2.className = "sentinelStatSub";
         s2.textContent = sub;
@@ -222,31 +226,31 @@
       metrics.replaceChildren(
         head,
         makeCard(
-          "보안 방벽",
+          "shield", "보안 방벽",
           approvals > 0 ? `경보 ${approvals}건` : privacy ? "로컬 잠금" : "정상",
           approvals > 0 ? "warn" : "ok",
-          privacy ? "외부 클라우드 전송 차단 중" : "하이브리드 · 인젝션/시크릿 필터 ON",
+          privacy ? "클라우드 전송 차단 중" : "인젝션·시크릿 필터 켜짐",
           () => bridge?.showPanel?.(approvals > 0 ? "approvals" : "brain"),
         ),
         makeCard(
-          "구독 연료",
-          `${fuelPct}%`,
-          fuelPct <= 20 ? "danger" : fuelPct <= 45 ? "warn" : "ok",
+          "gauge", "구독 잔여량",
+          quotas.length ? `${fuelPct}%` : "—",
+          !quotas.length ? "" : fuelPct <= 20 ? "danger" : fuelPct <= 45 ? "warn" : "ok",
           lowestQuota
             ? `최저 ${lowestQuota.name.replace(/\s*(Code|CLI)$/i, "")} ${lowestQuota.remainingPct}% (${lowestQuota.resetInText})`
             : "설치된 구독 에이전트 점검",
           () => bridge?.showPanel?.("quotas"),
         ),
         makeCard(
-          "자가 발전 뇌 DB",
+          "memory", "뇌 DB",
           `${evo.counts?.totalDocs ?? 0}건`,
           evo.running ? "warn" : "ok",
-          `Playbook ${evo.counts?.activePlaybooks ?? 0}규칙 · 뉴스 ${st.newsCount ?? 0}건`,
+          `규칙 ${evo.counts?.activePlaybooks ?? 0}개 · 뉴스 ${st.newsCount ?? 0}건`,
           () => bridge?.showPanel?.("evolution"),
         ),
         makeCard(
-          "전술 작전 / Pilot",
-          pilotRunning ? "PILOT 활성" : `세션 ${activeSessions}개`,
+          "pilot", pilotRunning ? "Pilot" : "활성 세션",
+          pilotRunning ? "실행 중" : `${activeSessions}개`,
           pilotRunning ? "danger" : activeSessions > 0 ? "warn" : "",
           pilotRunning ? `목표: ${st.pilot?.goal || "진행 중"}` : `기억 ${st.memoryCount ?? 0} · 링크 ${st.linkCount ?? 0}`,
           () => bridge?.showPanel?.(pilotRunning ? "pilot" : "tasks"),
@@ -599,6 +603,8 @@
   let newsFilterQuery = "";
   let evoFilterKind = "전체";
   let evoFilterQuery = "";
+  let docFilterKind = "전체";
+  let docFilterQuery = "";
 
   const EVO_KIND_META = {
     insight: { label: "인사이트", tone: "ok" },
@@ -716,6 +722,480 @@
 
   async function renderPanel(tab, panel, ctx) {
     const { state, selectedProject, call, toast, refresh, el, fmt, showAssistantReply, showPanel, launchAgentPrompt } = ctx;
+
+    // ───────── A) GitHub 오픈소스 MCP 도구함 + 네이티브 Apple 일상 비서 ─────────
+    if (tab === "mcpHub") {
+      panel.replaceChildren(el("div", "muted", "GitHub MCP 도구함과 Apple 앱 상태를 불러오는 중…"));
+      const data = await call("mcpCatalogList");
+      const presets = data.presets || [];
+      const custom = data.custom || [];
+      const activeCount = presets.filter((p) => p.ready).length + custom.length;
+
+      const hero = el("section", "card");
+      const heroRow = el("div", "row");
+      heroRow.style.justifyContent = "space-between";
+      heroRow.style.flexWrap = "wrap";
+      const heroLeft = el("div");
+      heroLeft.append(
+        el("h2", "", "GitHub 오픈소스 개인 비서 MCP 도구함"),
+        el("p", "meta", "스위치를 켜면 개인 프로젝트의 모든 에이전트(Claude · Codex · Antigravity · Kiro)에 해당 도구가 자동 장착됩니다."),
+      );
+      const heroBtns = el("div", "row");
+      const recBtn = el("button", "primary", "추천 비서 팩 원클릭 켜기 (Apple + Playwright + Context7 + Fetch)");
+      recBtn.onclick = async () => {
+        recBtn.disabled = true;
+        try {
+          await call("mcpPresetApplyRecommended");
+          toast("추천 개인 비서 MCP 4종을 활성화했습니다! 새 세션부터 바로 적용됩니다.");
+          await refresh();
+        } finally {
+          recBtn.disabled = false;
+        }
+      };
+      heroBtns.append(el("span", `pill ${activeCount ? "ok" : ""}`, `활성 MCP ${activeCount}개`), recBtn);
+      heroRow.append(heroLeft, heroBtns);
+      hero.append(heroRow);
+
+      const grid = el("div", "mcpGrid");
+      for (const p of presets) {
+        const card = el("section", `mcpCard ${p.enabled ? "on" : ""}`);
+        const head = el("div", "mcpCardHead");
+        const titleWrap = el("div");
+        titleWrap.append(
+          el("strong", "", p.name),
+          el("div", "meta", p.repo),
+        );
+        const pills = el("div", "row");
+        pills.append(
+          el("span", "pill accent", p.badge),
+          el("span", `pill ${p.binAvailable ? "ok" : "warn"}`, p.binAvailable ? `${p.requiresBin} 준비됨` : `${p.requiresBin} 필요`),
+        );
+        head.append(titleWrap);
+        const exBox = el("div", "mcpExamples");
+        for (const ex of p.examples || []) exBox.append(el("div", "", `“${ex}”`));
+
+        const actRow = el("div", "row");
+        actRow.style.justifyContent = "space-between";
+        actRow.style.marginTop = "auto";
+        const ghBtn = el("button", "", "GitHub 보기");
+        ghBtn.onclick = () => call("linksOpenUrl", p.repoUrl);
+        const toggleBtn = el("button", p.enabled ? "danger" : "primary", p.enabled ? "끄기" : "켜기");
+        toggleBtn.onclick = async () => {
+          toggleBtn.disabled = true;
+          try {
+            await call("mcpPresetToggle", p.id, !p.enabled);
+            toast(`${p.name} ${!p.enabled ? "활성화됨 (새 세션부터 적용)" : "비활성화됨"}`);
+            await refresh();
+          } finally {
+            toggleBtn.disabled = false;
+          }
+        };
+        actRow.append(ghBtn, toggleBtn);
+        card.append(head, pills, el("div", "meta", p.description), exBox);
+        if (!p.binAvailable && p.installHint) {
+          card.append(el("div", "meta warn", `설치 안내: ${p.installHint}`));
+        }
+        card.append(actRow);
+        grid.append(card);
+      }
+
+      // 네이티브 Apple 일상 비서 (Google OAuth 없이 즉시 동작)
+      const appleCard = el("section", "card");
+      const appleHead = el("div", "row");
+      appleHead.style.justifyContent = "space-between";
+      appleHead.append(
+        el("h2", "", "Apple 네이티브 일상 비서 (캘린더 · 미리알림 · 메모 — OAuth 불필요)"),
+        el("span", "pill ok", state.platform === "darwin" ? "macOS 내장 활성" : "macOS 전용"),
+      );
+      const appleBox = el("div", "appleGrid", "불러오는 중…");
+      const loadApple = async () => {
+        try {
+          const ov = await call("appleOverview", 3);
+          const evCol = el("div", "card");
+          evCol.append(el("strong", "", `다가오는 일정 (${ov.events.length})`));
+          if (ov.events.length) {
+            for (const e of ov.events.slice(0, 6)) {
+              evCol.append(el("div", "meta", `• [${e.calendar}] ${e.title} · ${e.start.slice(5, 16).replace("T", " ")}`));
+            }
+          } else {
+            evCol.append(el("div", "meta", "향후 3일간 일정 없음"));
+          }
+          const evIn = el("input");
+          evIn.placeholder = "예: 내일 오후 3시 팀 미팅";
+          const evBtn = el("button", "primary", "일정 등록");
+          evBtn.onclick = async () => {
+            if (!evIn.value.trim()) return;
+            evBtn.disabled = true;
+            try {
+              const ev = await call("appleAddEvent", { title: "", naturalTime: evIn.value.trim() });
+              evIn.value = "";
+              toast(`Apple 캘린더 등록: ${ev.title}`);
+              await loadApple();
+            } finally { evBtn.disabled = false; }
+          };
+          evCol.append(evIn, evBtn);
+
+          const remCol = el("div", "card");
+          remCol.append(el("strong", "", `미완료 미리알림 (${ov.reminders.length})`));
+          if (ov.reminders.length) {
+            for (const r of ov.reminders.slice(0, 6)) {
+              remCol.append(el("div", "meta", `• [${r.list}] ${r.name}`));
+            }
+          } else {
+            remCol.append(el("div", "meta", "미완료 할 일 없음"));
+          }
+          const remIn = el("input");
+          remIn.placeholder = "새 할 일 입력 (예: 과제 제출)";
+          const remBtn = el("button", "primary", "할 일 추가");
+          remBtn.onclick = async () => {
+            if (!remIn.value.trim()) return;
+            remBtn.disabled = true;
+            try {
+              await call("appleAddReminder", { name: remIn.value.trim() });
+              remIn.value = "";
+              toast("Apple 미리알림에 추가했습니다.");
+              await loadApple();
+            } finally { remBtn.disabled = false; }
+          };
+          remCol.append(remIn, remBtn);
+
+          const noteCol = el("div", "card");
+          noteCol.append(el("strong", "", `최근 Apple 메모 (${ov.notes.length})`));
+          if (ov.notes.length) {
+            for (const n of ov.notes.slice(0, 5)) {
+              noteCol.append(el("div", "meta", `• ${n.name} (${n.modified.slice(0, 10)})`));
+            }
+          } else {
+            noteCol.append(el("div", "meta", "표시할 메모 없음"));
+          }
+          const noteTitle = el("input");
+          noteTitle.placeholder = "메모 제목";
+          const noteBody = el("input");
+          noteBody.placeholder = "메모 내용";
+          const noteBtn = el("button", "primary", "메모 저장");
+          noteBtn.onclick = async () => {
+            if (!noteBody.value.trim() && !noteTitle.value.trim()) return;
+            noteBtn.disabled = true;
+            try {
+              await call("appleAddNote", { title: noteTitle.value.trim() || noteBody.value.trim().slice(0, 30), body: noteBody.value.trim() || noteTitle.value.trim() });
+              noteTitle.value = "";
+              noteBody.value = "";
+              toast("Apple 메모에 저장했습니다.");
+              await loadApple();
+            } finally { noteBtn.disabled = false; }
+          };
+          noteCol.append(noteTitle, noteBody, noteBtn);
+
+          appleBox.replaceChildren(evCol, remCol, noteCol);
+          if (ov.warnings?.length) {
+            appleCard.querySelector(".appleWarn")?.remove();
+            const w = el("div", "meta warn appleWarn", `권한 참고: ${ov.warnings.join(" · ")} (macOS 시스템 설정 → 개인정보 보호 → 자동화 허용)`);
+            appleCard.append(w);
+          }
+        } catch (e) {
+          appleBox.replaceChildren(el("div", "meta warn", `Apple 앱 조회 실패: ${e.message || e}`));
+        }
+      };
+      appleCard.append(appleHead, appleBox);
+
+      // 커스텀 GitHub MCP 서버 추가
+      const customCard = el("section", "card");
+      customCard.append(
+        el("h2", "", "직접 GitHub MCP 서버 추가 (sharedMcpServers)"),
+        el("p", "meta", "awesome-mcp-servers 등에서 찾은 원하는 stdio MCP 서버를 바로 등록할 수 있습니다."),
+      );
+      const cName = el("input");
+      cName.placeholder = "이름 (예: notion)";
+      const cCmd = el("input");
+      cCmd.placeholder = "명령 (예: npx)";
+      cCmd.value = "npx";
+      const cArgs = el("input");
+      cArgs.placeholder = "인자 공백 구분 (예: -y @notionhq/notion-mcp-server)";
+      const cAdd = el("button", "primary", "커스텀 MCP 추가");
+      cAdd.onclick = async () => {
+        if (!cName.value.trim() || !cCmd.value.trim()) return toast("이름과 명령을 입력하세요.", "warn");
+        await call("mcpAddCustomServer", {
+          name: cName.value.trim(),
+          command: cCmd.value.trim(),
+          args: cArgs.value.trim().split(/\s+/).filter(Boolean),
+        });
+        toast("커스텀 MCP 서버를 등록했습니다.");
+        await refresh();
+      };
+      const cRow = el("div", "duo");
+      cRow.append(cName, cCmd);
+      customCard.append(cRow, cArgs, cAdd);
+      for (const s of custom) {
+        const line = el("div", "row");
+        line.style.justifyContent = "space-between";
+        line.append(el("span", "meta", `${s.name} · ${"url" in s ? s.url : `${s.command} ${(s.args || []).join(" ")}`}`));
+        const del = el("button", "danger", "삭제");
+        del.onclick = async () => {
+          await call("mcpRemoveCustomServer", s.name);
+          toast(`MCP '${s.name}' 제거됨`);
+          await refresh();
+        };
+        line.append(del);
+        customCard.append(line);
+      }
+
+      panel.replaceChildren(hero, grid, appleCard, customCard);
+      void loadApple();
+      return;
+    }
+
+    // ───────── B) Heartbeat 능동 루틴 & 스마트 클립보드 비서 ─────────
+    if (tab === "routines") {
+      const pStatus = state.proactiveStatus || (await call("proactiveStatus"));
+      const routines = await call("routinesList");
+
+      const cfgCard = el("section", "card");
+      cfgCard.append(
+        el("h2", "", "스마트 클립보드 비서 & Heartbeat 설정"),
+        el("p", "meta", "다른 앱에서 ⌘C 복사만 하면 링크·에러 로그·일정·영문 글을 로컬에서 판별해 먼저 제안합니다. 비밀번호·API 키·OTP는 자동으로 무시합니다."),
+      );
+      const mkToggle = (label, checked, onChange) => {
+        const lb = el("label", "activityToggle", label);
+        const inp = el("input");
+        inp.type = "checkbox";
+        inp.checked = Boolean(checked);
+        inp.onchange = () => onChange(inp.checked);
+        lb.prepend(inp);
+        return lb;
+      };
+      const toggles = el("div", "statRow");
+      toggles.append(
+        mkToggle("스마트 클립보드 자동 감지", pStatus.clipboardWatch, async (v) => {
+          await call("proactiveSetConfig", { clipboardWatch: v });
+          toast(`스마트 클립보드 감시 ${v ? "켜짐" : "꺼짐"}`);
+          await refresh();
+        }),
+        mkToggle("백그라운드 Heartbeat 루틴 가동", pStatus.routinesEnabled, async (v) => {
+          await call("proactiveSetConfig", { routinesEnabled: v });
+          toast(`Heartbeat 루틴 ${v ? "켜짐" : "꺼짐"}`);
+          await refresh();
+        }),
+        mkToggle("루틴 완료 시 macOS 알림", pStatus.desktopNotifications, async (v) => {
+          await call("proactiveSetConfig", { desktopNotifications: v });
+          await refresh();
+        }),
+        mkToggle("루틴 완료 시 한국어 음성 보고", pStatus.speakRoutines, async (v) => {
+          await call("proactiveSetConfig", { speakRoutines: v });
+          await refresh();
+        }),
+      );
+      const privPills = el("div", "statRow");
+      privPills.append(
+        el("span", "pill ok", "로컬 전용 분류 · 외부 전송 없음"),
+        el("span", "pill accent", "비밀번호 · API 키 · OTP 자동 차단"),
+      );
+      cfgCard.append(toggles, privPills);
+
+      const addCard = el("section", "card");
+      addCard.append(
+        el("h2", "", "자연어로 새 반복 루틴 추가"),
+        el("p", "meta", "예: ‘매일 아침 8시 30분에 오늘 일정이랑 뉴스 브리핑해 줘’, ‘매주 금요일 오후 6시에 주간 작업 회고 정리해 줘’, ‘2시간마다 뉴스 수집해 줘’"),
+      );
+      const rIn = el("input");
+      rIn.placeholder = "반복할 시간과 작업을 한국어로 입력하세요…";
+      const rSpeak = el("label", "activityToggle", "완료 시 음성으로 읽어주기");
+      const rSpeakChk = el("input");
+      rSpeakChk.type = "checkbox";
+      rSpeak.prepend(rSpeakChk);
+      const rBtn = el("button", "primary", "루틴 등록");
+      rBtn.onclick = async () => {
+        if (!rIn.value.trim()) return;
+        rBtn.disabled = true;
+        try {
+          const created = await call("routinesAddNatural", rIn.value.trim(), rSpeakChk.checked);
+          rIn.value = "";
+          toast(`루틴 등록 완료: ${created.title}`);
+          await refresh();
+        } finally { rBtn.disabled = false; }
+      };
+      const addRow = el("div", "row");
+      addRow.append(rSpeak, rBtn);
+      addCard.append(rIn, addRow);
+
+      const listWrap = el("div", "workList");
+      const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
+      const fmtSched = (s) =>
+        s.type === "daily" ? `매일 ${s.time}`
+        : s.type === "weekly" ? `매주 ${WEEK[s.weekday] || "월"}요일 ${s.time}`
+        : s.everyMinutes >= 60 && s.everyMinutes % 60 === 0 ? `매 ${s.everyMinutes / 60}시간`
+        : `매 ${s.everyMinutes}분`;
+
+      for (const r of routines) {
+        const card = el("section", `routineCard ${r.enabled ? "on" : ""}`);
+        const head = el("div", "row");
+        head.style.justifyContent = "space-between";
+        head.style.flexWrap = "wrap";
+        const left = el("div", "row");
+        left.append(
+          el("strong", "", r.title),
+          el("span", "pill accent", fmtSched(r.schedule)),
+          el("span", `pill ${r.enabled ? "ok" : ""}`, r.enabled ? "활성" : "꺼짐"),
+        );
+        const btns = el("div", "row");
+        const runNow = el("button", "primary", "지금 실행");
+        runNow.onclick = async () => {
+          runNow.disabled = true;
+          runNow.textContent = "실행 중…";
+          try {
+            const done = await call("routinesRunNow", r.id);
+            toast(`루틴 완료: ${done.lastSummary || r.title}`);
+            await refresh();
+          } finally {
+            runNow.disabled = false;
+            runNow.textContent = "지금 실행";
+          }
+        };
+        const tog = el("button", "", r.enabled ? "끄기" : "켜기");
+        tog.onclick = async () => {
+          await call("routinesToggle", r.id, !r.enabled);
+          await refresh();
+        };
+        btns.append(runNow, tog);
+        if (!r.builtIn) {
+          const del = el("button", "danger", "삭제");
+          del.onclick = async () => {
+            await call("routinesRemove", r.id);
+            toast("루틴 삭제됨");
+            await refresh();
+          };
+          btns.append(del);
+        }
+        head.append(left, btns);
+        card.append(head);
+        if (r.prompt) card.append(el("div", "meta", `지시: ${r.prompt}`));
+        if (r.lastRunAt) {
+          card.append(el("div", `meta ${r.lastStatus === "error" ? "danger" : "ok"}`, `최근 실행 ${fmt(r.lastRunAt)} — ${r.lastSummary || r.lastStatus}`));
+        }
+        listWrap.append(card);
+      }
+
+      panel.replaceChildren(cfgCard, addCard, listWrap);
+      return;
+    }
+
+    // ───────── C) PDF · PPTX · Word · Excel · 이미지 문서 인박스 ─────────
+    if (tab === "docs") {
+      const topCard = el("section", "card");
+      const topRow = el("div", "row");
+      topRow.style.justifyContent = "space-between";
+      topRow.style.flexWrap = "wrap";
+      const pickBtn = el("button", "primary", "파일 불러오기 (PDF · PPT · Word · Excel · 이미지)");
+      pickBtn.onclick = async () => {
+        pickBtn.disabled = true;
+        pickBtn.textContent = "추출 · 요약 중…";
+        try {
+          const res = await call("docPickAndIngest");
+          if (res.items?.length) toast(`문서 ${res.items.length}건을 요약해 뇌 DB·옵시디언에 저장했습니다!`);
+          if (res.errors?.length) toast(`일부 실패: ${res.errors.join(" / ")}`, "warn");
+          await refresh();
+        } finally {
+          pickBtn.disabled = false;
+          pickBtn.textContent = "파일 불러오기 (PDF · PPT · Word · Excel · 이미지)";
+        }
+      };
+      topRow.append(
+        el("div", "", ""),
+        pickBtn,
+      );
+      topRow.firstChild.append(
+        el("h2", "", "문서 인박스 (드래그 & 드롭 자동 요약 · 뇌 DB 흡수)"),
+        el("p", "meta", "PDF·PPTX·DOCX·XLSX·코드·이미지를 창이나 플로팅 펫에 끌어다 놓으면 텍스트 추출 → 로컬 AI 요약 → SQLite 뇌 DB + 옵시디언 저장까지 한 번에 처리됩니다."),
+      );
+
+      const searchIn = el("input");
+      searchIn.placeholder = "문서 제목, 내용, 태그 검색…";
+      searchIn.value = docFilterQuery;
+      const catBar = el("div", "catBar");
+      const kinds = [["전체", "전체"], ["pdf", "PDF"], ["office", "PPT·Word·Excel"], ["image", "이미지"], ["code", "코드"], ["text", "텍스트"]];
+      const listHost = el("div", "linkCards");
+
+      const drawDocs = async () => {
+        const docs = await call("docList", { query: docFilterQuery, kind: docFilterKind });
+        if (!docs.length) {
+          listHost.replaceChildren(el("div", "emptyState", "아직 문서가 없습니다. PDF나 PPTX 파일을 이 창 또는 플로팅 펫에 끌어다 놓거나 위 버튼으로 불러오세요."));
+          return;
+        }
+        listHost.replaceChildren(...docs.map((d) => {
+          const card = el("section", "linkCard");
+          const head = el("div", "linkCardHead");
+          head.append(
+            el("span", "pill accent", `#${d.num} · ${d.kind.toUpperCase()}`),
+            el("span", "meta", `${d.charCount.toLocaleString()}자 · ${fmt(d.createdAt)}`),
+          );
+          card.append(head, el("strong", "", d.title), el("div", "meta", d.fileName), el("div", "", d.summary));
+          if (d.keyPoints?.length) {
+            const ul = el("ul", "docPoints");
+            for (const pt of d.keyPoints.slice(0, 4)) ul.append(el("li", "", pt));
+            card.append(ul);
+          }
+          if (d.tags?.length) {
+            const tg = el("div", "tagList");
+            for (const t of d.tags) tg.append(el("span", "pill", `#${t}`));
+            if (d.obsidianPath) tg.append(el("span", "pill ok", "Obsidian 저장"));
+            card.append(tg);
+          }
+          const qaOut = el("div", "codeBox");
+          qaOut.hidden = true;
+          const qaRow = el("div", "row");
+          const qaIn = el("input");
+          qaIn.placeholder = "이 문서에 대해 질문하기…";
+          const qaBtn = el("button", "primary", "질문");
+          qaBtn.onclick = async () => {
+            if (!qaIn.value.trim()) return;
+            qaBtn.disabled = true;
+            qaOut.hidden = false;
+            qaOut.textContent = "문서 내용을 읽고 답변하는 중…";
+            try {
+              const r = await call("docAsk", d.id, qaIn.value.trim());
+              qaOut.textContent = `[${r.provider}/${r.model}]\n${r.answer}`;
+            } catch (e) {
+              qaOut.textContent = `오류: ${e.message || e}`;
+            } finally { qaBtn.disabled = false; }
+          };
+          qaIn.onkeydown = (ev) => { if (!ev.isComposing && ev.key === "Enter") { ev.preventDefault(); qaBtn.click(); } };
+          qaRow.append(qaIn, qaBtn);
+
+          const btns = el("div", "row");
+          btns.style.justifyContent = "space-between";
+          const agentBtn = el("button", "", "에이전트에게 지시");
+          agentBtn.onclick = () => launchAgentPrompt?.(`문서 인박스 문서(id=${d.id}, 제목='${d.title}')를 docs_read 도구로 읽고 핵심 내용을 정리해 줘.`);
+          const readBtn = el("button", "", "본문");
+          readBtn.onclick = async () => {
+            qaOut.hidden = false;
+            qaOut.textContent = (await call("docRead", d.id)).slice(0, 3500);
+          };
+          const delBtn = el("button", "danger", "삭제");
+          delBtn.onclick = async () => {
+            await call("docRemove", d.id);
+            toast("문서 삭제됨");
+            await refresh();
+          };
+          btns.append(agentBtn, readBtn, delBtn);
+          card.append(qaRow, qaOut, btns);
+          return card;
+        }));
+      };
+
+      for (const [val, label] of kinds) {
+        const b = el("button", docFilterKind === val ? "active" : "", label);
+        b.onclick = () => {
+          docFilterKind = val;
+          for (const x of catBar.children) x.classList.toggle("active", x === b);
+          void drawDocs();
+        };
+        catBar.append(b);
+      }
+      searchIn.oninput = () => { docFilterQuery = searchIn.value; void drawDocs(); };
+      topCard.append(topRow, searchIn, catBar);
+      panel.replaceChildren(topCard, listHost);
+      await drawDocs();
+      return;
+    }
 
     // ───────── 0) 시각적 비주얼 브리핑 대시보드 ─────────
     if (tab === "briefing") {

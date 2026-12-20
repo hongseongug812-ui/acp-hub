@@ -103,11 +103,32 @@ function renderHud() {
   $("hudApprovals").classList.toggle("warn", n > 0);
   $("hudSessions").textContent = state.active.length;
   if ($("hudLinksCount")) $("hudLinksCount").textContent = state.linkCount ?? 0;
+  if ($("hudDocsCount")) $("hudDocsCount").textContent = state.docCount ?? 0;
   if ($("hudNewsCount")) $("hudNewsCount").textContent = state.newsCount ?? 0;
   if ($("dockLinks")) {
     $("dockLinks").hidden = !(state.linkCount > 0);
     $("dockLinks").textContent = state.linkCount ?? 0;
   }
+  if ($("dockDocs")) {
+    $("dockDocs").hidden = !(state.docCount > 0);
+    $("dockDocs").textContent = state.docCount ?? 0;
+  }
+  const activeMcpCount = (state.mcpCatalog || []).filter((m) => m.ready).length + (state.config?.sharedMcpServers?.length || 0);
+  if ($("hudMcpState")) {
+    $("hudMcpState").textContent = activeMcpCount ? `${activeMcpCount}개 활성` : "설정";
+    $("hudMcpState").className = activeMcpCount ? "ok" : "";
+  }
+  if ($("dockMcp")) {
+    $("dockMcp").hidden = !(activeMcpCount > 0);
+    $("dockMcp").textContent = String(activeMcpCount);
+  }
+  if ($("hudProactiveState")) {
+    const ps = state.proactiveStatus;
+    const on = Boolean(ps?.clipboardWatch || ps?.routinesEnabled);
+    $("hudProactiveState").textContent = on ? `ON · ${ps?.enabledRoutineCount ?? 0}루틴` : "꺼짐";
+    $("hudProactiveState").className = on ? "ok" : "";
+  }
+  renderProactiveBanner(state.proactiveStatus?.activeSuggestion || null);
   if ($("hudGoogleState")) {
     const gs = state.googleStatus;
     $("hudGoogleState").textContent = gs?.connected ? "연결됨" : gs?.hasCredentials ? "로그인 필요" : "설정";
@@ -181,6 +202,9 @@ function paletteCommands() {
     { label: "체크포인트 (되돌리기)", hint: "보관소", run: () => showPanel("checkpoints") },
     { label: "감사 로그", hint: "보관소", run: () => showPanel("audit") },
     { label: "타이머 · 활동", hint: "비서", run: () => showPanel("assistant") },
+    { label: "비서 도구함 · GitHub MCP · Apple 앱", hint: "비서", run: () => showPanel("mcpHub") },
+    { label: "능동 루틴 · 스마트 클립보드 비서", hint: "루틴", run: () => showPanel("routines") },
+    { label: "문서 인박스 (PDF · PPTX · Word · 이미지)", hint: "문서", run: () => showPanel("docs") },
     { label: "자가 발전 · SQLite 통합 뇌 DB", hint: "진화", run: () => showPanel("evolution") },
     { label: "AI · 개발 뉴스 브레인 (최신 소식 수집 · 뇌 학습)", hint: "뉴스", run: () => showPanel("news") },
     { label: "깃허브 연동 · 프로필/레포 꾸미기", hint: "GitHub", run: () => showPanel("github") },
@@ -1327,6 +1351,9 @@ const titles = {
   assistant: "활동 및 타이머", mac: "디바이스 제어", approvals: "승인 요청", checkpoints: "체크포인트", decisions: "결정 기록",
   audit: "감사 로그", briefing: "오늘의 브리핑", settings: "설정",
   links: "링크 자료함 (스레드 · 인스타 · 웹)", builder: "프로젝트 분석 · 에이전트 분담 개발",
+  mcpHub: "개인 비서 도구함 · GitHub MCP · Apple 앱",
+  routines: "Heartbeat 능동 루틴 · 스마트 클립보드",
+  docs: "문서 인박스 (PDF · PPTX · Word · Excel · 이미지)",
   google: "구글 5종 통합 연동", quotas: "구독 에이전트별 남은 사용량",
   news: "AI · 개발 뉴스 브레인 (자동 수집 · 뇌 학습)",
   evolution: "자가 발전 · SQLite FTS5 통합 뇌 DB",
@@ -1764,7 +1791,7 @@ async function renderPanel() {
     const form = el("div", "macControls");
     form.append(actionLabel, action, targetLabel, target, request);
     panel.replaceChildren(form);
-  } else if (["briefing", "news", "evolution", "github", "links", "builder", "google", "quotas", "voice", "pilot", "memory", "skills", "brain", "remote"].includes(tab) && window.ultronUi) {
+  } else if (["mcpHub", "routines", "docs", "briefing", "news", "evolution", "github", "links", "builder", "google", "quotas", "voice", "pilot", "memory", "skills", "brain", "remote"].includes(tab) && window.ultronUi) {
     const launchAgentPrompt = (promptText, useCouncil = false) => {
       closePanel();
       councilMode = Boolean(useCouncil);
@@ -1776,6 +1803,9 @@ async function renderPanel() {
     await window.ultronUi.renderPanel(tab, panel, { state, selectedProject, call, toast, refresh, el, fmt, showAssistantReply, showPanel, launchAgentPrompt });
   } else if (tab === "archive") {
     const items = [
+      ["mcpHub", "skill", "비서 도구함 · MCP"],
+      ["routines", "timer", "능동 루틴 · 클립보드"],
+      ["docs", "audit", "문서 인박스"],
       ["briefing", "brief", "비주얼 브리핑"],
       ["evolution", "brain", "자가 발전 · 뇌 DB"],
       ["news", "spark", "AI·개발 뉴스 브레인"],
@@ -2072,9 +2102,102 @@ api.onEvent((e) => {
       window.ultronUi?.onSentinelLog?.("EVOLVE", e.cycle.summary, "ok");
     }
     if (tab === "evolution" || tab === "news" || tab === "briefing") renderPanel();
+  } else if (e.type === "proactive" && state) {
+    state.proactiveStatus = { ...(state.proactiveStatus || {}), activeSuggestion: e.suggestion || null };
+    renderProactiveBanner(e.suggestion || null);
+    if (e.suggestion) {
+      window.pulseCore?.(0.7);
+      window.ultronUi?.onSentinelLog?.("CLIPBOARD", `${e.suggestion.title} — ${e.suggestion.preview}`, "ok");
+    }
+  } else if (e.type === "routines" && state) {
+    state.routines = e.routines;
+    if (state.proactiveStatus) {
+      state.proactiveStatus.routineCount = e.routines.length;
+      state.proactiveStatus.enabledRoutineCount = e.routines.filter((r) => r.enabled).length;
+    }
+    renderHud();
+    if (tab === "routines") renderPanel();
+  } else if (e.type === "docSaved" && state) {
+    state.docCount = (state.docCount || 0) + 1;
+    renderHud();
+    window.ultronUi?.onSentinelLog?.("DOC", `#${e.doc?.num ?? ""} ${e.doc?.title ?? ""} 흡수 완료`, "ok");
+    if (tab === "docs" || tab === "evolution") renderPanel();
   } else if (e.type === "notice") {
     toast(e.text, e.level);
   }
+});
+
+// ───────── 능동 클립보드 제안 배너 & 전역 파일 드래그&드롭 인박스 ─────────
+let currentProactiveSuggestion = null;
+function renderProactiveBanner(sug) {
+  currentProactiveSuggestion = sug || null;
+  const bar = $("proactiveBanner");
+  if (!bar) return;
+  bar.hidden = !sug;
+  if (!sug) return;
+  $("proactiveTitle").textContent = `💡 ${sug.title}`;
+  $("proactivePreview").textContent = sug.preview || "";
+  $("proactiveAcceptBtn").textContent = sug.ctaLabel || "실행";
+}
+$("proactiveDismissBtn")?.addEventListener("click", () => {
+  const id = currentProactiveSuggestion?.id;
+  renderProactiveBanner(null);
+  void call("proactiveDismiss", id);
+});
+$("proactiveAcceptBtn")?.addEventListener("click", async () => {
+  const sug = currentProactiveSuggestion;
+  if (!sug) return;
+  const btn = $("proactiveAcceptBtn");
+  btn.disabled = true;
+  btn.textContent = "처리 중…";
+  try {
+    const res = await call("proactiveAccept", sug.id);
+    renderProactiveBanner(null);
+    if (res?.reply) showAssistantReply(res.reply);
+    if (res?.openTab) showPanel(res.openTab);
+    await refresh();
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+let dragDepth = 0;
+function hasDroppedFiles(e) {
+  return Array.from(e.dataTransfer?.types || []).includes("Files");
+}
+window.addEventListener("dragenter", (e) => {
+  if (!hasDroppedFiles(e)) return;
+  e.preventDefault();
+  dragDepth++;
+  if ($("dropOverlay")) $("dropOverlay").hidden = false;
+});
+window.addEventListener("dragover", (e) => {
+  if (!hasDroppedFiles(e)) return;
+  e.preventDefault();
+});
+window.addEventListener("dragleave", (e) => {
+  if (!hasDroppedFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0 && $("dropOverlay")) $("dropOverlay").hidden = true;
+});
+window.addEventListener("drop", async (e) => {
+  if (!hasDroppedFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  if ($("dropOverlay")) $("dropOverlay").hidden = true;
+  const files = Array.from(e.dataTransfer?.files || []);
+  const paths = files.map((f) => api.getPathForFile?.(f) || "").filter(Boolean);
+  if (!paths.length) return;
+  toast(`문서 ${paths.length}건 분석·요약 중…`);
+  try {
+    const res = await call("docIngestFiles", paths);
+    if (res?.items?.length) {
+      toast(`문서 인박스 저장 완료 (${res.items.length}건) — SQLite 뇌 DB·옵시디언 자동 흡수!`);
+      showAssistantReply(res.items.map((d) => `[문서 #${d.num} · ${d.title}]\n${d.summary}`).join("\n\n"));
+      await refresh();
+    }
+    if (res?.errors?.length) toast(`일부 처리 실패: ${res.errors.join(" / ")}`, "warn");
+  } catch { /* call에서 토스트 */ }
 });
 
 window.ultronUi?.init({

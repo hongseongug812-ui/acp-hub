@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
+import { parseKoreanScheduleInput } from "./apple.js";
+import { parseRoutineText, type HeartbeatRoutine } from "./proactive.js";
 import { readJson, writeJsonAtomic } from "./store.js";
 
 export interface AssistantTimer {
@@ -37,7 +39,16 @@ type AssistantIntent =
   | { type: "links-report" }
   | { type: "news-sync" }
   | { type: "evolve-now" }
-  | { type: "brain-db-search"; query: string };
+  | { type: "brain-db-search"; query: string }
+  | { type: "apple-calendar-list"; days: number }
+  | { type: "apple-calendar-add"; title: string; startIso: string; endIso: string }
+  | { type: "apple-reminders-list" }
+  | { type: "apple-reminders-add"; name: string }
+  | { type: "apple-notes-search"; query: string }
+  | { type: "apple-notes-add"; title: string; body: string }
+  | { type: "doc-search"; query: string }
+  | { type: "routines-list" }
+  | { type: "routine-add"; routine: { title: string; schedule: HeartbeatRoutine["schedule"]; actionKind: HeartbeatRoutine["actionKind"]; prompt: string } };
 
 function duration(text: string): number {
   const weights = { 시간: 3600, 분: 60, 초: 1 };
@@ -68,6 +79,48 @@ export function parseAssistantText(input: string): AssistantIntent | undefined {
   if (/^(?:자가\s*발전|자기\s*발전|스스로\s*학습|뇌\s*(?:업그레이드|진화|자가\s*발전))(?:\s*(?:해|시작해|돌려|실행해)(?:\s*(?:줘|주세요))?)?$/.test(text)) return { type: "evolve-now" };
   const dbSearch = text.match(/^(?:뇌\s*(?:db|디비|데이터베이스)|자가\s*발전\s*(?:db|디비))\s*(?:에서\s*)?(.+?)\s*(?:찾아|검색해|조회해|알려)\s*(?:줘|주세요)?$/i);
   if (dbSearch) return { type: "brain-db-search", query: dbSearch[1].trim() };
+
+  // 네이티브 Apple 캘린더 · 미리알림 · 메모 · 문서 인박스 · 반복 루틴
+  if (/^(?:루틴|반복\s*루틴|자동\s*루틴)\s*(?:목록|상태)?(?:\s*(?:보여|알려)\s*(?:줘|주세요))?$/.test(text)) {
+    return { type: "routines-list" };
+  }
+  const routineParsed = parseRoutineText(text);
+  if (routineParsed) {
+    return { type: "routine-add", routine: routineParsed };
+  }
+  if (/^(?:오늘|내일|이번\s*주|다가오는|애플|apple)?\s*(?:캘린더\s*)?일정\s*(?:보여|알려|확인해?)?\s*(?:줘|주세요)?$/i.test(text) && !/구글/.test(text)) {
+    const days = /이번\s*주/.test(text) ? 7 : /내일/.test(text) ? 2 : 3;
+    return { type: "apple-calendar-list", days };
+  }
+  if (/(?:캘린더|달력|일정)(?:에|으로)?\s*(?:잡아|등록해|추가해|넣어|저장해)\s*(?:줘|주세요)?$/.test(text) && !/구글/.test(text)) {
+    const sched = parseKoreanScheduleInput(text);
+    if (sched) {
+      return { type: "apple-calendar-add", title: sched.title, startIso: sched.start.toISOString(), endIso: sched.end.toISOString() };
+    }
+  }
+  if (/^(?:미리\s*알림|할\s*일(?:\s*목록)?|투두(?:\s*목록)?)(?:\s*(?:보여|알려|확인해?)\s*(?:줘|주세요)?)?$/.test(text)) {
+    return { type: "apple-reminders-list" };
+  }
+  const remAdd = text.match(/^(?:미리\s*알림|할\s*일|투두)(?:에|으로)\s+(.+?)\s*(?:추가해|등록해|넣어|적어)\s*(?:줘|주세요)?$/);
+  if (remAdd) return { type: "apple-reminders-add", name: remAdd[1].trim() };
+
+  const noteSearch = text.match(/^(?:애플\s*)?메모(?:장)?(?:에서)?\s*(?:(.+?)\s*(?:찾아|검색해|조회해)|(?:목록|최근)\s*(?:보여|알려))\s*(?:줘|주세요)?$/);
+  if (noteSearch) return { type: "apple-notes-search", query: (noteSearch[1] ?? "").trim() };
+  if (/^(?:최근\s*메모|메모\s*목록)(?:\s*(?:보여|알려)\s*(?:줘|주세요))?$/.test(text)) {
+    return { type: "apple-notes-search", query: "" };
+  }
+  const noteAdd = text.match(/^(?:애플\s*)?메모(?:장)?에\s+(.+?)\s*(?:적어|기록해|저장해|메모해|추가해)\s*(?:줘|주세요)?$/);
+  if (noteAdd) {
+    const rawBody = noteAdd[1].trim();
+    const parts = rawBody.split(/[:：]\s*/, 2);
+    return {
+      type: "apple-notes-add",
+      title: parts.length === 2 ? parts[0].trim() : rawBody.slice(0, 36),
+      body: parts.length === 2 ? parts[1].trim() : rawBody,
+    };
+  }
+  const docSearch = text.match(/^(?:문서(?:함|\s*인박스))(?:에서\s*(.+?)\s*(?:찾아|검색해)|(?:\s*목록)?\s*(?:보여|알려))\s*(?:줘|주세요)?$/);
+  if (docSearch) return { type: "doc-search", query: (docSearch[1] ?? "").trim() };
 
   const screenMatch = text.match(/^(?:(?:지금\s*)?화면(?:에)?\s*(?:뭐(?:가)?\s*(?:떠\s*있어|있어|야)|분석해\s*(?:줘|주세요)|보여|읽어\s*(?:줘|주세요))|what'?s\s+on\s+my\s+screen)(.*)$/i);
   if (screenMatch) return { type: "screen", question: screenMatch[1]?.trim() || undefined };
