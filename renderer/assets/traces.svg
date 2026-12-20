@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 820" preserveAspectRatio="none">
+ <defs>
+  <linearGradient id="c"><stop stop-color="#0e3452"/><stop offset=".47" stop-color="#155078"/><stop offset="1" stop-color="#0c4165" stop-opacity="0"/></linearGradient>
+  <radialGradient id="light"><stop stop-color="#4bdbff" stop-opacity=".75"/><stop offset=".18" stop-color="#0ba5eb" stop-opacity=".32"/><stop offset="1" stop-color="#058cff" stop-opacity="0"/></radialGradient>
+  <g id="stream">
+   <path stroke="url(#c)" stroke-width=".85" fill="none" d="M0 206h123l32 32h90l52 52h214M0 222h130l24 24h84l55 55h150M0 381h193l26-26h251M0 370h168l36-36h240M0 424h86l28-28h102l20-20h226M0 437h91l30-30h102l34-34h209M0 505h174l22-22h101l52-52h133M0 514h180l23-23h112l51-51h96"/>
+   <g fill="#40cfff"><circle cx="155" cy="238" r="1.35"/><circle cx="193" cy="381" r="1.3"/><circle cx="252" cy="355" r="1.6"/><circle cx="216" cy="396" r="1.5"/><circle cx="315" cy="491" r="1.45"/></g>
+   <g fill="url(#light)"><circle cx="155" cy="238" r="8"/><circle cx="252" cy="355" r="12"/><circle cx="216" cy="396" r="8"/><circle cx="315" cy="491" r="10"/></g>
+   <g fill="#ffaa51"><circle cx="120" cy="407" r="1.3"/><circle cx="196" cy="483" r="1.2"/></g>
+  </g>
+  <g id="dust" fill="#43c1ff">
+   <circle cx="94" cy="55" r=".8"/><circle cx="39" cy="370" r="1"/><circle cx="224" cy="312" r=".7"/><circle cx="149" cy="156" r=".6"/><circle cx="416" cy="206" r=".9"/><circle cx="233" cy="78" r=".8"/><circle cx="279" cy="305" r="1.1"/><circle cx="301" cy="124" r=".8"/><circle cx="58" cy="229" r=".9"/><circle cx="199" cy="415" r="1"/><circle cx="233" cy="216" r=".5"/><circle cx="115" cy="316" r="1"/><circle cx="417" cy="46" r=".8"/>
+  </g>
+ </defs>
+ <g opacity=".69"><use href="#stream"/><use href="#stream" transform="translate(1280 -22) scale(-1 1)"/></g>
+ <g opacity=".6"><use href="#dust" x="13" y="61"/><use href="#dust" x="82" y="324"/><use href="#dust" transform="translate(1160 59) scale(-1 1)"/><use href="#dust" transform="translate(1280 356) scale(-1 1)"/></g>
+</svg>

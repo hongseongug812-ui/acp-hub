@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: https://avatars.githubusercontent.com; connect-src 'self' blob:">
+  <title>ACP Hub</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="hud-orb">
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <g id="plus"><path d="M12 5v14M5 12h14"/></g>
+      <g id="folder"><path d="M3 19V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 10h18"/></g>
+      <g id="robot"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 7V3H9M9 12v3m6-3v3M2 12v3m20-3v3"/></g>
+      <g id="arrow"><path d="m9 6 6 6-6 6"/></g>
+      <g id="shield"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8.5 11.5l2.5 2.4 4.7-5"/></g>
+      <g id="timer"><circle cx="12" cy="13.5" r="7.5"/><path d="M10 3h4m-2 6v4.5l2.6 1.6M18.8 6.5l1.8-1.7"/></g>
+      <g id="history"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"/></g>
+      <g id="chat"><path d="M21 14a4 4 0 0 1-4 4H9l-6 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z"/><path d="M8 9h8m-8 4h5"/></g>
+      <g id="check"><path d="M12 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M8 11l4 4L21 4"/></g>
+      <g id="audit"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></g>
+      <g id="brief"><path d="M2 17h20M4 21h16M6 14a6 6 0 0 1 12 0M12 2v3M4 6l2 2m12 0 2-2M1 13h2m18 0h2"/></g>
+      <g id="settings"><path d="m10 2-1 3-2 1-3-.2-2 3.6L4 12l-2 2.6 2 3.6 3-.2 2 1 1 3h4l1-3 2-1 3 .2 2-3.6L20 12l2-2.6-2-3.6-3 .2-2-1-1-3Z"/><circle cx="12" cy="12" r="3.4"/></g>
+      <g id="close"><path d="m6 6 12 12M6 18 18 6"/></g>
+      <g id="up"><path d="M12 20V4m-7 7 7-7 7 7"/></g>
+      <g id="pause"><path d="M8 6v12m8-12v12" stroke-width="3"/></g>
+      <g id="play"><path d="M7 5v14l11-7Z" fill="currentColor"/></g>
+      <g id="signal"><path d="M2 11v2m4-5v8m4-13v18m4-14v10m4-12v14m4-9v4"/></g>
+      <g id="tune"><path d="M3 7h3m6 0h9M3 17h10m6 0h2"/><circle cx="9" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></g>
+      <g id="chip"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/><rect x="9" y="9" width="6" height="6" rx="1"/></g>
+      <g id="back"><path d="M20 12H4m7-7-7 7 7 7"/></g>
+      <g id="orbit"><ellipse cx="12" cy="12" rx="10" ry="4.5"/><circle cx="12" cy="12" r="2.6"/><circle cx="21" cy="10" r="1.2" fill="currentColor"/></g>
+      <g id="council"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="3.5" r="1.8"/><circle cx="20" cy="15" r="1.8"/><circle cx="4" cy="15" r="1.8"/><path d="M12 5.3V9m6.4 5.1-3.6-1.2M5.6 14.1l3.6-1.2"/></g>
+      <g id="spark"><path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/></g>
+      <g id="search"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></g>
+      <g id="expand"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></g>
+      <g id="mic"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5M8.5 21.5h7"/></g>
+      <g id="eye"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></g>
+      <g id="pilot"><path d="M4 4l16 7-7 2-2 7Z"/></g>
+      <g id="memory"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v13c0 1.6 3.4 3 7.5 3s7.5-1.4 7.5-3v-13M4.5 12c0 1.6 3.4 3 7.5 3s7.5-1.4 7.5-3"/></g>
+      <g id="skill"><path d="M13 2 4 14h7l-1 8 9-12h-7Z"/></g>
+      <g id="brain"><path d="M9.5 4a3.5 3.5 0 0 0-3.2 4.9A3.5 3.5 0 0 0 5 15a3.5 3.5 0 0 0 4.5 4.5V4Zm5 0a3.5 3.5 0 0 1 3.2 4.9A3.5 3.5 0 0 1 19 15a3.5 3.5 0 0 1-4.5 4.5V4Z"/></g>
+      <g id="phone"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18h2"/></g>
+      <g id="volume"><path d="M11 5 6 9H3v6h3l5 4Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></g>
+      <g id="panelRight"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></g>
+      <g id="cube"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></g>
+      <g id="orb"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.5" ry="9" transform="rotate(40 12 12)"/></g>
+      <g id="mask"><path d="M4 6 8 3h8l4 3v9l-5 6H9l-5-6zM7 10l3 1m7-1-3 1m-4 6h4"/></g>
+      <g id="monitor"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></g>
+      <g id="homeIcon"><path d="M3 10 12 3l9 7v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2Z"/></g>
+      <g id="agent-claude" stroke-width="2.7"><path d="M12 2v20M2 12h20M7 3.34l10 17.32M3.34 7l17.32 10M17 3.34 7 20.66M3.34 17 20.66 7"/></g>
+      <g id="agent-codex" stroke-width="2"><path d="m3 8 5 4-5 4m8 0h7"/><rect x="0" y="3" width="24" height="18" rx="5" stroke-width="1.5"/></g>
+      <g id="agent-antigravity"><path d="M2 18c5-1 5-13 10-13s5 12 10 13" stroke-width="4"/></g>
+      <g id="agent-kiro"><path d="M3 20V11a9 9 0 0 1 18 0v9l-4-3-5 3-5-3Z" fill="currentColor"/><path d="M9 10v2m6-2v2" stroke="#171722" stroke-width="2.5"/></g>
+      <g id="agent-gemini"><use href="#spark" fill="currentColor"/></g>
+      <g id="link"><path d="M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7.1-7.1L11.5 5.3M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7.1 7.1l1.4-1.4"/></g>
+      <g id="blocks"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><path d="M17 13v8M13 17h8"/></g>
+      <g id="cloud"><path d="M6.5 19h11a4.5 4.5 0 0 0 .9-8.9A6 6 0 0 0 6.8 8.2 4 4 0 0 0 6.5 19Z"/></g>
+      <g id="gauge"><path d="M4.5 17.5a8.5 8.5 0 1 1 15 0"/><path d="M12 13l4-4"/><circle cx="12" cy="13" r="1.5" fill="currentColor"/></g>
+      <g id="github"><path d="M9 19c-4.5 1.4-4.5-2.3-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></g>
+    </defs>
+  </svg>
+  <header class="topbar">
+    <button id="home" class="brand" aria-label="ACP Hub 홈">
+      <svg class="brandMark" viewBox="0 0 34 34" aria-hidden="true">
+        <path d="m1 27 13-22h7L8 27z" fill="#bdb0ff"/>
+        <path d="m16 19 6.5-11L33 27h-7.5l-3.4-6.4-3.8 6.4h-7z" fill="#8878f8"/>
+      </svg>
+      <span>ACP Hub</span>
+    </button>
+    <div class="utilities">
+      <button id="paletteButton" class="commandButton" aria-label="명령 검색"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#search"/></svg><span>명령 검색</span><kbd>⌘ K</kbd></button>
+      <button id="petModeBtn" class="commandButton petBtn" title="바탕화면 플로팅 펫으로 축소 (⌘⇧P)" aria-label="펫 모드 축소"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#orb"/></svg><span>펫 모드</span><kbd>⌘⇧P</kbd></button>
+      <button id="controlMenu" class="icon" popovertarget="tabs" title="제어 메뉴" aria-label="제어 메뉴"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#tune"/></svg><b id="pendingCount" class="badge" hidden></b></button>
+      <button id="toggleHud" class="icon" title="상태 패널 접기" aria-controls="hud" aria-expanded="true" aria-label="상태 패널 접기"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#panelRight"/></svg></button>
+      <button id="newSession" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#plus"/></svg><span>프로젝트 추가</span></button>
+    </div>
+  </header>
+  <nav id="tabs" popover>
+        <button data-tab="evolution"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brain"/></svg>자가 발전 · 뇌 DB<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="news"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#spark"/></svg>AI·개발 뉴스 브레인<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="github"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#github"/></svg>깃허브 꾸미기<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="links"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#link"/></svg>링크 자료함<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="builder"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#blocks"/></svg>프로젝트 분해 개발<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="google"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cloud"/></svg>구글 5종 연동<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="quotas"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#gauge"/></svg>구독 잔여량<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="voice"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mic"/></svg>음성 · Voice ID<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="pilot"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#pilot"/></svg>Pilot · 화면 제어<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="memory"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#memory"/></svg>장기 기억<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="skills"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#skill"/></svg>스킬 · 자가 학습<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="brain"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brain"/></svg>브레인 · 보안<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="remote"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#phone"/></svg>원격 · 텔레그램<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#timer"/></svg>활동 및 타이머<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="mac" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chip"/></svg>디바이스 제어<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="approvals"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg>승인 요청<span id="approvalCount" class="badge" hidden></span><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="councils"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#council"/></svg>회의 기록<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="checkpoints"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#history"/></svg>체크포인트<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="decisions"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#check"/></svg>결정 기록<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="audit"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#audit"/></svg>감사 로그<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="briefing"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brief"/></svg>오늘의 브리핑<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+  </nav>
+  <div class="workbench">
+    <aside class="sidebar">
+      <div class="workspace">
+        <div class="workspaceHeading"><span>작업 공간</span><button id="addProject" class="icon" title="프로젝트 추가" aria-label="프로젝트 추가"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#plus"/></svg></button></div>
+        <div class="field" id="projectField"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#folder"/></svg><select id="project" aria-label="프로젝트"></select><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></div>
+        <div class="field"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#robot"/></svg><select id="agent" aria-label="에이전트"></select><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></div>
+      </div>
+      <nav id="dock" aria-label="작업 공간 이동">
+        <h2>메인</h2>
+        <button data-station="core" class="here" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#homeIcon"/></svg><span>NEXUS 홈</span><kbd>1</kbd></button>
+        <button data-station="session"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chat"/></svg><span>내 작업</span><kbd>2</kbd></button>
+        <button data-station="council"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#council"/></svg><span>회의실</span><kbd>3</kbd></button>
+        <button data-tab="briefing"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brief"/></svg><span>비주얼 브리핑</span></button>
+        <h2>브레인 · 스튜디오</h2>
+        <button data-tab="evolution"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brain"/></svg><span>자가 발전 · 뇌 DB</span><b class="badge" id="dockEvo" hidden></b></button>
+        <button data-tab="news"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#spark"/></svg><span>AI 뉴스 브레인</span></button>
+        <button data-tab="links"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#link"/></svg><span>링크 자료함</span><b class="badge" id="dockLinks" hidden></b></button>
+        <button data-tab="builder"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#blocks"/></svg><span>프로젝트 분해 개발</span></button>
+        <button data-tab="github"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#github"/></svg><span>깃허브 꾸미기</span></button>
+        <button data-tab="quotas"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#gauge"/></svg><span>구독 잔여량</span></button>
+        <details class="dockMore">
+          <summary>더보기 · 고급 도구</summary>
+          <div class="dockMoreList">
+            <button data-tab="google"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cloud"/></svg><span>구글 5종 연동</span></button>
+            <button data-station="gate"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg><span>승인 요청</span><b class="badge" id="dockApprovals" hidden></b><kbd>4</kbd></button>
+            <button data-tab="councils"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#check"/></svg><span>회의 결과</span></button>
+            <button data-tab="memory"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#memory"/></svg><span>지식 · 옵시디언</span></button>
+            <button data-station="mac"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#monitor"/></svg><span>디바이스 제어</span><kbd>6</kbd></button>
+            <button data-tab="pilot"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#pilot"/></svg><span>화면 제어 · Pilot</span></button>
+            <button data-tab="skills"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#skill"/></svg><span>스킬 관리</span></button>
+            <button data-station="archive"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#history"/></svg><span>기록 보관소</span><kbd>5</kbd></button>
+          </div>
+        </details>
+      </nav>
+      <button class="sidebarAction" data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#settings"/></svg><span>설정</span></button>
+    </aside>
+    <div class="console">
+      <main id="center">
+        <div class="sceneControls">
+          <div id="hudModeBar" role="group" aria-label="화면 모드">
+            <button type="button" data-hud="orb" aria-pressed="true" title="감성 대화 · 클릭 음성 비서 모드"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#orb"/></svg>오브</button>
+            <button type="button" data-hud="nexus" aria-pressed="false" title="3D 공중섬 · GitHub 스카이라인 시티"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cube"/></svg>3D 공간</button>
+            <button type="button" data-hud="sentinel" aria-pressed="false" title="전술 관제 · 보안 감시 · Pilot 지휘 콘솔"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mask"/></svg>센티넬</button>
+            <button type="button" data-hud="vision" aria-pressed="false" title="웹캠 실시간 비전 분석"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#eye"/></svg>비전</button>
+          </div>
+        </div>
+        <section id="scene" aria-label="NEXUS 관제 공간">
+          <div class="holo" aria-hidden="true"><canvas id="core"></canvas></div>
+          <button id="orbStatusChip" class="orbChip" type="button" title="오브를 클릭해 오프라인 음성 대화를 시작하거나 중지합니다">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mic"/></svg>
+            <span id="orbChipText">오브를 눌러 음성 대화 · ⌘⇧P 펫 모드</span>
+          </button>
+          <div id="sentinelHud" hidden aria-label="센티넬 전술 관제 HUD">
+            <div class="sentinelTopBar">
+              <div class="sentinelBrand">
+                <span class="sentinelEmblem"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mask"/></svg></span>
+                <div class="sentinelIdentity">
+                  <strong>SENTINEL</strong>
+                  <span id="sentinelActiveApp" class="meta"></span>
+                </div>
+                <span id="sentinelStateBadge" class="pill ok" role="status">방어 정상</span>
+              </div>
+              <div class="sentinelSwitches">
+                <button id="sentinelPrivacyBtn" class="sceneAction" type="button" title="로컬 전용 프라이버시 방벽 토글">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg>
+                  <span id="sentinelPrivacyLabel">하이브리드 방벽</span>
+                </button>
+                <button id="sentinelSpeakToggle" class="sceneAction" type="button" aria-pressed="true" title="센티넬 보고 시 자동 한국어 음성 브리핑">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#volume"/></svg>
+                  <span>음성 보고</span>
+                </button>
+              </div>
+            </div>
+            <div class="sentinelMid">
+              <aside class="sentinelPanel" id="sentinelMetrics" aria-label="전술 자원 및 보안 상태"></aside>
+              <button id="sentinelCenterHit" class="sentinelCenterHit" type="button" title="클릭해서 전술 레이더 스캔 및 상태 새로고침" aria-label="센티넬 전술 스캔">
+                <canvas id="sentinelCanvas" hidden aria-hidden="true"></canvas>
+                <span class="sentinelCenterHint"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#orbit"/></svg>레이더 스캔</span>
+              </button>
+              <aside class="sentinelPanel sentinelFeedPanel" aria-label="실시간 전술 감시 피드">
+                <div class="sentinelPanelHead">
+                  <span>활동 로그</span>
+                  <button id="sentinelAuditOpen" type="button">전체 로그</button>
+                </div>
+                <div id="sentinelFeed" class="sentinelFeed"></div>
+              </aside>
+            </div>
+            <div class="sentinelOps" role="toolbar" aria-label="센티넬 전술 작전">
+              <button id="sentinelScanScreen" class="sceneAction" type="button" title="현재 Mac 화면을 캡처해 로컬 비전 모델로 즉시 분석"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#eye"/></svg><span>화면 스캔</span></button>
+              <button id="sentinelRunPilot" class="sceneAction" type="button" title="입력창 목표로 자율 화면 제어(Pilot Mode) 실행"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#pilot"/></svg><span>Pilot 실행</span></button>
+              <button id="sentinelEvolveNow" class="sceneAction" type="button" title="뉴스 수집 + SQLite 뇌 DB 색인 + Playbook 합성 즉시 실행"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brain"/></svg><span>즉시 진화</span></button>
+              <button id="sentinelVoiceBrief" class="sceneAction" type="button" title="오늘의 구독·보안·뉴스 현황을 센티넬 음성으로 브리핑"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brief"/></svg><span>전술 브리핑</span></button>
+              <button id="sentinelVoiceCmd" class="sceneAction" type="button" title="센티넬 음성 지휘 시작/종료"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mic"/></svg><span>음성 지휘</span></button>
+              <button id="sentinelKillSwitch" class="sceneAction dangerOp" type="button" title="진행 중인 Pilot·세션·회의·음성 발화를 즉시 모두 중단"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#close"/></svg><span>긴급 정지</span></button>
+            </div>
+          </div>
+          <div id="visionOverlay" hidden>
+            <video id="visionVideo" autoplay muted playsinline></video>
+            <div class="visionBar">
+              <button id="visionCapture" class="primary" type="button">프레임 분석</button>
+              <button id="visionStopSpeech" type="button" title="손바닥 제스처 / 발화 중지">발화 중지</button>
+              <button id="visionClose" type="button">닫기</button>
+            </div>
+          </div>
+          <nav id="mapLabels" aria-label="3D 구역 바로가기">
+            <button type="button" data-room="session"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chat"/></svg>내 작업</button>
+            <button type="button" data-room="council"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#council"/></svg>회의실</button>
+            <button type="button" data-room="gate"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg>승인 요청</button>
+            <button type="button" data-room="archive"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#history"/></svg>기록 보관소</button>
+            <button type="button" data-room="mac"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#monitor"/></svg>디바이스 제어</button>
+          </nav>
+          <div class="mapTools">
+            <strong><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#orbit"/></svg>NEXUS</strong>
+            <button id="newRepo3dBtn" class="sceneAction" title="새 GitHub 저장소 건물 짓기" aria-label="새 GitHub 저장소 건물 짓기"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#plus"/></svg><span>새 저장소 건물</span></button>
+            <button id="sync3dReposBtn" class="sceneAction" title="GitHub 저장소 건물 새로고침" aria-label="GitHub 저장소 건물 새로고침"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#github"/></svg><span id="repo3dCount">GitHub</span></button>
+            <button id="resetView" class="sceneAction" title="시점 초기화" aria-label="시점 초기화"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button>
+            <button id="exploreToggle" class="sceneAction" title="자유 비행 (F)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#expand"/></svg>자유 비행</button>
+          </div>
+          <span class="mapHint">드래그 회전 · 휠 확대 · GitHub 건물 클릭해서 수정 (1커밋 = 1층 상승)</span>
+        </section>
+        <header class="intro">
+          <h1>무엇을 도와드릴까요?</h1>
+          <p>오브를 클릭해 말하거나, 에이전트와 작업 · 팀 회의를 바로 시작하세요.</p>
+        </header>
+        <header class="sessionHead" hidden>
+          <button class="icon" id="backHome" aria-label="내 작업으로 돌아가기" title="내 작업"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#back"/></svg></button>
+          <div class="sessionLabel"><h1 id="title"></h1><div id="subtitle"></div></div>
+          <button id="compactSessionBtn" title="Residual Memory 컨텍스트 압축">압축</button>
+          <button id="resume" hidden>이어서 열기</button><button id="cancel" hidden class="danger">취소</button>
+        </header>
+        <section id="transcript" aria-label="대화 내용" role="log"></section>
+        <section id="councilView" aria-label="회의" hidden>
+          <div class="councilHead">
+            <div><div id="councilPhase" class="phase"></div><h1 id="councilGoal"></h1></div>
+            <div class="row"><button id="councilResultButton" hidden>회의 결과</button><button id="councilCancel" class="danger" hidden>회의 취소</button></div>
+          </div>
+          <div id="councilMembers" class="members"></div>
+          <div class="councilBody">
+            <div id="councilChat" role="log" aria-label="회의 대화"></div>
+            <aside class="councilSide"><h3>합의 및 작업</h3><div id="councilPlan"></div><div id="councilTasks"></div><div id="councilReview"></div></aside>
+          </div>
+        </section>
+        <footer>
+          <div id="chatApprovals" class="chatApprovals" aria-live="polite" hidden></div>
+          <div id="assistantReply" role="status" hidden></div>
+          <div class="composer">
+            <textarea id="input" rows="1" aria-label="메시지" placeholder="작업이나 명령을 입력하세요" disabled></textarea>
+            <div class="composerActions">
+              <div class="strategy">
+                <select id="orchMode" aria-label="에이전트 오케스트레이션 모드" title="오케스트레이션 전략">
+                  <option value="standard">일반</option>
+                  <option value="deep-research">DeepResearch</option>
+                  <option value="code-act">CodeAct</option>
+                  <option value="minions">Minions (하이브리드)</option>
+                  <option value="archon">Archon (융합)</option>
+                  <option value="skill-orchestra">SkillOrchestra</option>
+                </select>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>
+              </div>
+              <button id="councilToggle" type="button" aria-pressed="false" title="회의 모드"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#council"/></svg><span>회의</span></button>
+              <button id="pilotQuickBtn" type="button" title="Pilot Mode (자율 화면 제어)"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#pilot"/></svg><span>Pilot</span></button>
+              <button id="pilotAbortBtn" type="button" class="danger" hidden title="Esc 키 2회로도 즉시 중단">PILOT 중단 (Esc×2)</button>
+              <button data-tab="prompts" class="promptButton" title="추천 프롬프트"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#spark"/></svg><span>프롬프트</span></button>
+              <button id="voiceToggle" type="button" aria-pressed="false" title="오프라인 음성 입력 (말하고 멈추면 자동 인식)" aria-label="음성 입력"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mic"/></svg></button>
+              <button id="send" class="primary icon" title="전송 (Enter · 줄바꿈 Shift+Enter)" aria-label="전송" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#up"/></svg></button>
+            </div>
+          </div>
+          <nav class="shortcuts" aria-label="빠른 실행">
+            <button data-tab="news"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#spark"/></svg>AI 뉴스 브레인</button>
+            <button data-tab="github"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#github"/></svg>깃허브 꾸미기</button>
+            <button data-tab="links"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#link"/></svg>스레드·인스타 자료함</button>
+            <button data-tab="builder"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#blocks"/></svg>프로젝트 분해 개발</button>
+            <button data-tab="briefing"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brief"/></svg>비주얼 브리핑</button>
+          </nav>
+        </footer>
+      </main>
+      <aside id="hud" aria-label="작업 공간 상태">
+        <section class="hudSection">
+          <div class="hudHeading"><h2>에이전트</h2><span id="hudAvailable"></span></div>
+          <div id="hudAgents"></div>
+        </section>
+        <section class="hudSection">
+          <div class="hudHeading"><h2>작업 상태</h2></div>
+          <button class="hudRow" data-tab="tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chat"/></svg><span>활성 세션</span><b id="hudSessions">0</b></button>
+          <button class="hudRow" data-tab="approvals"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg><span>승인 대기</span><b id="hudApprovals">0</b></button>
+          <button class="hudRow" data-tab="links"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#link"/></svg><span>링크 자료함</span><b id="hudLinksCount">0</b></button>
+          <button class="hudRow" data-tab="news"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#spark"/></svg><span>AI 뉴스 브레인</span><b id="hudNewsCount">0</b></button>
+          <button class="hudRow" data-tab="memory"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#memory"/></svg><span>장기 기억</span><b id="hudMemories">0</b></button>
+          <button class="hudRow" data-tab="skills"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#skill"/></svg><span>활성 스킬</span><b id="hudSkills">0</b></button>
+        </section>
+        <section class="hudSection">
+          <div class="hudHeading"><h2>Ultron 엔진</h2></div>
+          <button class="hudRow" data-tab="evolution"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brain"/></svg><span>자가 발전 DB</span><b id="hudEvolutionState">ON</b></button>
+          <button class="hudRow" data-tab="google"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cloud"/></svg><span>Google 5종</span><b id="hudGoogleState">설정</b></button>
+          <button class="hudRow" data-tab="github"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#github"/></svg><span>GitHub 연동</span><b id="hudGithubState">설정</b></button>
+          <button class="hudRow" data-tab="brain"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brain"/></svg><span id="hudBrainLabel">브레인</span><b id="hudPrivacyState">ON</b></button>
+          <button class="hudRow" data-tab="voice"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mic"/></svg><span>Voice ID</span><b id="hudVoiceState">미등록</b></button>
+          <button class="hudRow" data-tab="remote"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#phone"/></svg><span>원격 게이트웨이</span><b id="hudRemoteState">꺼짐</b></button>
+        </section>
+        <section id="hudIntegrations" class="hudSection" hidden>
+          <div class="hudHeading"><h2>외부 연동</h2></div>
+          <div id="hudLinks"></div>
+        </section>
+      </aside>
+      <main id="destination" aria-labelledby="panelTitle" hidden>
+        <header class="pageHead">
+          <button class="icon" id="dismiss" title="이전 화면" aria-label="이전 화면"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#back"/></svg></button>
+          <h1 id="panelTitle" tabindex="-1"></h1>
+        </header>
+        <div id="panel"></div>
+      </main>
+    </div>
+  </div>
+  <div class="telemetry">
+    <div class="online"><i></i><span id="status">연결 중</span></div>
+    <span id="voiceReadout" class="readout" hidden></span>
+    <span id="privacyReadout" class="readout" hidden></span>
+    <span id="activityReadout" class="readout" hidden></span>
+    <button id="timerReadout" data-tab="assistant" title="실행 중인 타이머" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#timer"/></svg><span id="timerClock"></span></button>
+    <button id="quotaStrip" class="quotaStrip" data-tab="quotas" title="구독제 에이전트별 남은 사용량 — 클릭하여 플랜·잔여량 관리"></button>
+    <span id="usage" hidden></span><progress id="cost" hidden max="1" value="0"></progress>
+    <button id="motion" class="icon" aria-label="애니메이션 재생"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#play"/></svg></button>
+    <time id="clock"></time>
+  </div>
+  <dialog id="palette" aria-label="명령 팔레트">
+    <input id="paletteInput" placeholder="명령, 공간 또는 작업을 검색하세요" aria-label="명령 검색" autocomplete="off">
+    <ul id="paletteList" role="listbox"></ul>
+  </dialog>
+  <div id="exploreHint" hidden>
+    <button id="exitExplore"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#back"/></svg>작업 공간으로 <kbd>Esc</kbd></button>
+    <div><strong id="walkRoom">NEXUS 상공</strong><span>WASD 비행 · 드래그 시점 · Space 상승 · Shift 가속 · Enter 구역 진입</span></div>
+  </div>
+  <dialog id="projectDialog">
+    <form method="dialog" id="projectForm">
+      <h2>프로젝트 추가</h2>
+      <label for="pid">ID (영문 소문자, 숫자, 하이픈)</label><input id="pid" name="id" required pattern="[a-z0-9\-]+">
+      <label for="pname">이름</label><input id="pname" name="name" required>
+      <label for="root">폴더</label>
+      <div class="row"><input name="root" id="root" readonly placeholder="프로젝트 폴더를 선택하세요"><button type="button" id="pickRoot">선택</button></div>
+      <div class="duo"><div><label for="defaultAgent">기본 에이전트</label><select name="defaultAgent" id="defaultAgent"></select>
+      </div><div><label for="zone">영역</label>
+      <select name="zone" id="zone"><option value="personal">개인</option><option value="work">회사 (격리)</option></select>
+      </div></div><label for="profile">프로필 (스택·규칙·주의사항)</label><textarea name="profile" id="profile" rows="4"></textarea>
+      <div class="row end"><button value="cancel" formnovalidate>닫기</button><button value="ok" class="primary">저장</button></div>
+    </form>
+  </dialog>
+  <dialog id="repo3dDialog" class="repo3dDialog" aria-label="3D GitHub 저장소 건물 편집">
+    <div class="repo3dWrap">
+      <header class="repo3dHead">
+        <div>
+          <h2 id="repo3dTitle">owner/repo</h2>
+          <div id="repo3dPills" class="statRow"></div>
+        </div>
+        <div class="row">
+          <button type="button" id="repo3dOpenGh">GitHub 열기</button>
+          <button type="button" id="repo3dClose" class="icon" aria-label="닫기"><svg viewBox="0 0 24 24"><use href="#close"/></svg></button>
+        </div>
+      </header>
+      <div class="duo">
+        <div>
+          <label for="repo3dDesc">저장소 한 줄 소개</label>
+          <input id="repo3dDesc" placeholder="저장소 설명 입력…">
+        </div>
+        <div>
+          <label for="repo3dTopics">토픽 태그 (쉼표 구분)</label>
+          <input id="repo3dTopics" placeholder="ai, typescript, electron">
+        </div>
+      </div>
+      <div class="row end">
+        <button type="button" id="repo3dSaveMeta">소개 · 토픽 저장</button>
+        <button type="button" id="repo3dAgentPolish" class="primary">✨ 에이전트에게 이 레포 꾸미기 시키기</button>
+      </div>
+      <div>
+        <div class="linkCardHead">
+          <label for="repo3dReadme">README.md 바로 수정 (커밋할 때마다 건물 +1층 상승!)</label>
+          <span id="repo3dStatus" class="meta"></span>
+        </div>
+        <textarea id="repo3dReadme" rows="10" placeholder="README.md 불러오는 중…"></textarea>
+      </div>
+      <div class="row">
+        <input id="repo3dMsg" placeholder="커밋 메시지 (예: docs: polish README via 3D NEXUS)">
+        <button type="button" id="repo3dCommit" class="primary">커밋 &amp; 건물 +1층 올리기</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="newRepo3dDialog" aria-label="새 GitHub 저장소 건물 짓기">
+    <form method="dialog" id="newRepo3dForm">
+      <h2>새 GitHub 저장소 건물 짓기</h2>
+      <label for="nr3Name">저장소 이름 (영문·숫자·하이픈)</label>
+      <input id="nr3Name" required pattern="[a-zA-Z0-9._\-]+" placeholder="my-awesome-project">
+      <label for="nr3Desc">한 줄 소개</label>
+      <input id="nr3Desc" placeholder="새 프로젝트 설명">
+      <label class="activityToggle"><input type="checkbox" id="nr3Priv">비공개(Private) 저장소로 생성</label>
+      <div class="row end">
+        <button value="cancel" formnovalidate>취소</button>
+        <button value="ok" class="primary">저장소 생성 &amp; 1층 건물 짓기</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" popover="manual"></div>
+  <script src="space.js"></script>
+  <script src="core.js"></script>
+  <script src="ultron.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

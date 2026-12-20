@@ -1,0 +1,47 @@
+{
+  "name": "acp-hub",
+  "version": "0.3.0",
+  "description": "개인 AI 비서 허브 — ACP 클라이언트 (Electron)",
+  "main": "dist/main.js",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test dist-test/hub.test.js",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:win": "npm run build && electron-builder --win"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^2.15.0",
+    "@huggingface/transformers": "^4.3.2",
+    "@modelcontextprotocol/sdk": "1.29.0",
+    "@types/three": "^0.187.0",
+    "three": "^0.187.0",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  },
+  "build": {
+    "appId": "dev.hong.acphub",
+    "productName": "ACP Hub",
+    "files": [
+      "dist/**",
+      "renderer/**",
+      "package.json"
+    ],
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.developer-tools"
+    },
+    "win": {
+      "target": "nsis"
+    }
+  }
+}

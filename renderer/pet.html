@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>ACP Pet</title>
+  <link rel="stylesheet" href="pet.css">
+</head>
+<body>
+  <main class="petRoot" id="petRoot" data-mode="idle">
+    <div class="bubble" title="드래그해서 이동">
+      <svg class="handle" viewBox="0 0 12 16" aria-hidden="true"><path d="M4 4h.1M8 4h.1M4 8h.1M8 8h.1M4 12h.1M8 12h.1"/></svg>
+      <i aria-hidden="true"></i><span id="bubble" role="status">대기 중</span>
+    </div>
+    <div id="stage" class="stage" title="드래그로 이동 · 링크를 놓으면 자료함에 저장">
+      <canvas id="petCanvas" width="384" height="292" aria-hidden="true"></canvas>
+      <div id="face" title="클릭해서 인사하기 · Esc 절전/켜기 · 더블클릭으로 메인 창 열기"></div>
+      <button type="button" id="petBadge" class="badge" hidden aria-label="승인 요청 열기"></button>
+    </div>
+    <form id="quickForm" class="quickBox" hidden>
+      <button id="quickClose" type="button" aria-label="빠른 입력 닫기" title="닫기 (Esc)">
+        <svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+      <input id="quickInput" aria-label="링크 또는 명령" placeholder="링크 또는 명령 입력" autocomplete="off" required>
+      <button id="quickSend" class="primary" type="submit" aria-label="전송" title="전송">
+        <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+      </button>
+    </form>
+    <nav class="dock" aria-label="펫 도구">
+      <button id="petMic" type="button" aria-label="음성 입력" aria-pressed="false" title="음성 입력">
+        <svg viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5M9 21.5h6"/></svg>
+      </button>
+      <button id="petInputBtn" type="button" aria-label="빠른 입력 및 링크 저장" title="빠른 입력 · 링크 저장">
+        <svg viewBox="0 0 24 24"><path d="M21 14a4 4 0 0 1-4 4H9l-6 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z"/><path d="M8 9h8m-8 4h5"/></svg>
+      </button>
+      <button id="petExpand" class="primary" type="button" title="메인 창 열기 (⌘⇧P)">
+        열기<svg viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg>
+      </button>
+    </nav>
+  </main>
+  <script src="pet.js"></script>
+</body>
+</html>

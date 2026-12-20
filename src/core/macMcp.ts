@@ -1,0 +1,418 @@
+import { randomBytes } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { z } from "zod";
+import { genericMacRequest, genericMacTools, macActions, macRequest, type MacRequest } from "./mac.js";
+import type { SelfEvolutionEngine } from "./evolution.js";
+import type { GitHubWorkspace } from "./github.js";
+import type { GoogleWorkspace } from "./google.js";
+import type { KnowledgeFlywheel } from "./knowledge.js";
+import type { LinkVault } from "./links.js";
+import type { NewsRadar } from "./news.js";
+
+type Execute = (request: MacRequest, signal: AbortSignal) => Promise<string>;
+export interface ExtraMcpContext {
+  google?: GoogleWorkspace;
+  github?: GitHubWorkspace;
+  links?: LinkVault;
+  knowledge?: KnowledgeFlywheel;
+  news?: NewsRadar;
+  evolution?: SelfEvolutionEngine;
+  onGitHubChanged?: () => void;
+  approveExternalWrite?: (summary: string, reason: string, detail: string, signal: AbortSignal) => Promise<boolean>;
+}
+
+export class MacMcp {
+  private readonly bindings = new Map<string, { execute: Execute; extra?: ExtraMcpContext }>();
+  private listener?: Server;
+  private start?: Promise<number>;
+
+  async bind(execute: Execute, extra?: ExtraMcpContext) {
+    const port = await (this.start ??= this.listen().catch((error) => {
+      this.start = undefined;
+      this.listener = undefined;
+      throw error;
+    }));
+    const token = randomBytes(32).toString("hex");
+    this.bindings.set(token, { execute, extra });
+    return {
+      server: {
+        type: "http" as const, name: "acp_hub_mac",
+        url: `http://127.0.0.1:${port}/mcp`,
+        headers: [{ name: "Authorization", value: `Bearer ${token}` }],
+      },
+      release: () => { this.bindings.delete(token); },
+    };
+  }
+
+  close() {
+    this.bindings.clear();
+    this.listener?.close();
+    this.listener?.closeAllConnections();
+  }
+
+  private listen(): Promise<number> {
+    const listener = createServer(async (req, res) => {
+      const authorization = req.headers.authorization ?? "";
+      const token = /^Bearer ([0-9a-f]{64})$/.exec(authorization)?.[1];
+      const binding = token && this.bindings.get(token);
+      const execute = binding ? binding.execute : undefined;
+      const extraCtx = binding ? binding.extra : undefined;
+      if (!execute || req.url !== "/mcp" || req.headers.origin !== undefined ||
+          req.headers.host !== `127.0.0.1:${(listener.address() as AddressInfo).port}`) {
+        res.writeHead(403).end();
+        return;
+      }
+      if (req.method !== "POST") {
+        res.writeHead(405, { Allow: "POST" }).end();
+        return;
+      }
+      const controller = new AbortController();
+      const mcp = new McpServer({ name: "acp-hub-desktop", version: "2.0.0" });
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+
+      // 1) OS 데스크톱 제어 도구 (macOS / Windows)
+      for (const action of macActions) {
+        mcp.registerTool(action.id, {
+          description: `${action.name}. Run only at the user's request. ACP Hub asks the user to approve risky actions. Targets: ${action.targets.map(t => `${t.id} (${t.name})`).join(", ")}.`,
+          inputSchema: { target: z.enum(action.targets.map(t => t.id)) },
+        }, async ({ target }, extra) => {
+          const signal = AbortSignal.any([controller.signal, extra.signal]);
+          const text = await execute(macRequest(action.id, target), signal);
+          return { content: [{ type: "text" as const, text }] };
+        });
+      }
+      for (const tool of genericMacTools) {
+        const shape: Record<string, z.ZodType> = {};
+        for (const [key, kind] of Object.entries(tool.fields)) {
+          shape[key] =
+            kind === "number" ? z.number()
+            : kind === "number?" ? z.number().optional()
+            : kind === "string?" ? z.string().optional()
+            : z.string();
+        }
+        mcp.registerTool(tool.id, { description: tool.description, inputSchema: shape }, async (input: Record<string, unknown>, extra) => {
+          const signal = AbortSignal.any([controller.signal, extra.signal]);
+          try {
+            const text = await execute(genericMacRequest(tool.id, input), signal);
+            return { content: [{ type: "text" as const, text }] };
+          } catch (error) {
+            return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }] };
+          }
+        });
+      }
+
+      // 2) 링크 자료함 MCP 도구 (스레드/인스타/웹 링크 조회·저장)
+      if (extraCtx?.links) {
+        const links = extraCtx.links;
+        mcp.registerTool("links_search", {
+          description: "Search saved Threads/Instagram/Web links in the user's Link Vault.",
+          inputSchema: { query: z.string().optional(), category: z.string().optional() },
+        }, async ({ query, category }) => {
+          const items = links.list({ query, category }).slice(0, 15);
+          const text = items.length
+            ? items.map((l) => `#${l.num} [${l.category}/${l.platform}] ${l.title} (${l.url})\n  요약: ${l.summary}\n  활용: ${l.useCase}`).join("\n\n")
+            : "일치하는 자료가 없습니다.";
+          return { content: [{ type: "text" as const, text }] };
+        });
+        mcp.registerTool("links_save", {
+          description: "Analyze and save a Threads, Instagram, or web URL into the Link Vault.",
+          inputSchema: { url: z.string(), memo: z.string().optional() },
+        }, async ({ url, memo }) => {
+          const item = await links.curateOne(url, { memo });
+          extraCtx.knowledge?.recordLinkWork(item);
+          return { content: [{ type: "text" as const, text: `저장 완료: #${item.num} [${item.category}] ${item.title}\n요약: ${item.summary}` }] };
+        });
+      }
+
+      // 3) 작업 지식 저장소(Obsidian 동기화 포함) 검색 MCP 도구
+      if (extraCtx?.knowledge) {
+        const knowledge = extraCtx.knowledge;
+        mcp.registerTool("knowledge_search", {
+          description: "Search archived past sessions, council conclusions, project blueprints, AI/dev news, curated links, and error pitfalls.",
+          inputSchema: {
+            query: z.string().optional(),
+            kind: z.enum(["session", "council", "project", "link", "news", "pitfall"]).optional(),
+          },
+        }, async ({ query, kind }) => {
+          const items = query?.trim()
+            ? knowledge.retrieveRelevant(query, { zone: "personal", limit: 10, bumpHits: true })
+                .filter((r) => !kind || r.kind === kind)
+            : knowledge.list({ kind, zone: "personal" }).slice(0, 10);
+          const text = items.length
+            ? items.map((r) => `[${r.kind}] ${r.title}\n  요약: ${r.summary}\n  노트: ${r.obsidianPath ?? r.localPath}`).join("\n\n")
+            : "일치하는 과거 작업 지식이 없습니다.";
+          return { content: [{ type: "text" as const, text }] };
+        });
+      }
+
+      // 4) AI · 개발 뉴스 브레인 MCP 도구
+      if (extraCtx?.news) {
+        const news = extraCtx.news;
+        mcp.registerTool("news_latest", {
+          description: "Search or list latest AI model releases and developer news stored in the ACP Hub Brain.",
+          inputSchema: { query: z.string().optional(), category: z.string().optional() },
+        }, async ({ query, category }) => {
+          const items = news.list({ query, category, limit: 12 });
+          const text = items.length
+            ? items.map((n) => `[${n.category}/${n.sourceName}] ${n.title} (${n.url})\n  요약: ${n.summary}`).join("\n\n")
+            : "수집된 최신 AI·개발 뉴스가 없습니다. news_sync 도구로 수집할 수 있습니다.";
+          return { content: [{ type: "text" as const, text }] };
+        });
+        mcp.registerTool("news_sync", {
+          description: "Fetch fresh AI release and developer news feeds, summarize them, and absorb the digest into the Brain & Obsidian.",
+          inputSchema: {},
+        }, async () => {
+          const r = await news.syncNow();
+          return {
+            content: [{ type: "text" as const, text: `뉴스 수집 완료: 신규 ${r.added}건 (성공 소스 ${r.succeededSources}개)\n\n${r.digest.summaryText}` }],
+          };
+        });
+      }
+
+      // 4.5) 자가 발전 SQLite FTS5 통합 뇌 DB MCP 도구
+      if (extraCtx?.evolution) {
+        const evo = extraCtx.evolution;
+        mcp.registerTool("brain_db_search", {
+          description: "Full-text search (SQLite FTS5) across the unified ACP Hub Self-Evolution Brain DB (AI news, past sessions, council conclusions, links, pitfalls, skills, insights, and playbooks).",
+          inputSchema: {
+            query: z.string(),
+            kind: z.enum(["news", "session", "council", "project", "link", "pitfall", "memory", "insight", "playbook", "skill"]).optional(),
+            limit: z.number().optional(),
+          },
+        }, async ({ query, kind, limit }) => {
+          const docs = evo.search(query, { kind, zone: "personal", limit: limit ?? 10, bumpHits: true });
+          const text = docs.length
+            ? docs.map((d) => `[${d.kind.toUpperCase()}/${d.source}] ${d.title}\n  요약: ${d.summary.slice(0, 220)}${d.url ? `\n  참고: ${d.url}` : ""}`).join("\n\n")
+            : "통합 뇌 DB에서 일치하는 항목을 찾지 못했습니다.";
+          return { content: [{ type: "text" as const, text }] };
+        });
+        mcp.registerTool("brain_db_record_insight", {
+          description: "Record a verified engineering insight, reusable lesson, or playbook rule into the Self-Evolution SQLite Brain DB so all agents improve on future tasks.",
+          inputSchema: {
+            title: z.string(),
+            content: z.string(),
+            category: z.enum(["architecture", "debugging", "ai-trend", "workflow", "pitfall-fix", "general"]).optional(),
+            tags: z.array(z.string()).optional(),
+            playbookRule: z.string().optional(),
+          },
+        }, async ({ title, content, category, tags, playbookRule }) => {
+          const doc = evo.recordInsight({ title, content, category, tags, source: "agent", zone: "personal" });
+          let pbMsg = "";
+          if (playbookRule?.trim()) {
+            const pb = evo.addPlaybook({
+              category: category || "general",
+              title,
+              rule: playbookRule,
+              evidence: content.slice(0, 200),
+              source: "agent",
+              confidence: 4,
+            });
+            pbMsg = `\n플레이북 등록 완료 (#${pb.id})`;
+          }
+          return { content: [{ type: "text" as const, text: `자가 발전 뇌 DB 기록 완료 (#${doc.id}): ${doc.title}${pbMsg}` }] };
+        });
+        mcp.registerTool("brain_evolve_now", {
+          description: "Run one immediate Self-Evolution cycle: harvest latest AI/dev news, reindex SQLite FTS5 Brain DB, crystallize repeated skills, and synthesize self-improvement playbooks.",
+          inputSchema: {},
+        }, async () => {
+          const c = await evo.runCycle("agent");
+          return { content: [{ type: "text" as const, text: `자가 발전 사이클 완료 (${c.durationMs}ms): ${c.summary}` }] };
+        });
+      }
+
+      // 5) GitHub 통합 연동 & 프로필/레포 꾸미기 MCP 도구
+      if (extraCtx?.github?.getStatus().connected) {
+        const gh = extraCtx.github;
+        mcp.registerTool("github_profile", {
+          description: "Inspect the user's connected GitHub profile, profile README repository (<login>/<login>), and repositories.",
+          inputSchema: {},
+        }, async () => {
+          const ov = await gh.fetchOverview(false);
+          const lines = [
+            `GitHub 계정: ${ov.user.name} (@${ov.user.login}) · ${ov.user.htmlUrl}`,
+            `소개: ${ov.user.bio || "(없음)"} · 팔로워 ${ov.user.followers} · 공개 레포 ${ov.user.publicRepos}`,
+            `프로필 꾸미기 레포(${ov.profileRepoFullName}): ${ov.hasProfileRepo ? "존재함" : "아직 없음 (github_create_repo로 생성 가능)"}`,
+            "",
+            "최근 레포지토리:",
+            ...ov.repos.slice(0, 15).map((r) => `- ${r.fullName}${r.private ? " [비공개]" : ""} (${r.language || "-"}, ★${r.stars}) — ${r.description || "(설명 없음)"}${r.topics.length ? ` [${r.topics.join(", ")}]` : ""}`),
+          ];
+          return { content: [{ type: "text" as const, text: lines.join("\n") }] };
+        });
+        mcp.registerTool("github_read_file", {
+          description: "Read a file (e.g. README.md) from one of the user's GitHub repositories.",
+          inputSchema: { owner: z.string(), repo: z.string(), filePath: z.string().optional() },
+        }, async ({ owner, repo, filePath }) => {
+          const f = await gh.readFile(owner, repo, filePath || "README.md");
+          return { content: [{ type: "text" as const, text: `[${owner}/${repo}/${filePath || "README.md"}]\n${f.content.slice(0, 8000)}` }] };
+        });
+        mcp.registerTool("github_update_file", {
+          description: "Create or update a file (such as Profile README or repo README.md) on GitHub. Requires user approval in chat.",
+          inputSchema: {
+            owner: z.string(),
+            repo: z.string(),
+            filePath: z.string(),
+            content: z.string(),
+            message: z.string().optional(),
+          },
+        }, async (input, extra) => {
+          const sig = AbortSignal.any([controller.signal, extra.signal]);
+          const ok = extraCtx.approveExternalWrite
+            ? await extraCtx.approveExternalWrite(
+                `GitHub 파일 커밋 · ${input.owner}/${input.repo}/${input.filePath}`,
+                `에이전트가 실제 GitHub 레포지토리(${input.owner}/${input.repo})의 '${input.filePath}' 파일을 커밋·반영하려고 합니다. 원격 GitHub에 즉시 공개/반영되므로 내용을 확인한 뒤 승인하세요.`,
+                `커밋 메시지: ${input.message || `docs: update ${input.filePath}`}\n\n${input.content.slice(0, 2400)}`,
+                sig,
+              )
+            : true;
+          if (!ok) return { isError: true, content: [{ type: "text" as const, text: "사용자가 GitHub 파일 커밋을 거부했습니다." }] };
+          const r = await gh.upsertFile(input);
+          extraCtx.onGitHubChanged?.();
+          return { content: [{ type: "text" as const, text: `GitHub 커밋 완료 (${r.commitSha.slice(0, 8)}): ${r.htmlUrl}` }] };
+        });
+        mcp.registerTool("github_update_repo", {
+          description: "Update a GitHub repository's description, homepage URL, and topics to polish/decorate it. Requires user approval.",
+          inputSchema: {
+            owner: z.string(),
+            repo: z.string(),
+            description: z.string().optional(),
+            homepage: z.string().optional(),
+            topics: z.array(z.string()).optional(),
+          },
+        }, async (input, extra) => {
+          const sig = AbortSignal.any([controller.signal, extra.signal]);
+          const ok = extraCtx.approveExternalWrite
+            ? await extraCtx.approveExternalWrite(
+                `GitHub 레포 꾸미기 · ${input.owner}/${input.repo}`,
+                `에이전트가 GitHub 레포지토리(${input.owner}/${input.repo})의 설명·홈페이지·토픽 태그를 수정하려고 합니다. 공개 레포 정보가 바뀌므로 실행 전 승인이 필요합니다.`,
+                `설명: ${input.description ?? "(유지)"}\n홈페이지: ${input.homepage ?? "(유지)"}\n토픽: ${(input.topics ?? []).join(", ") || "(유지)"}`,
+                sig,
+              )
+            : true;
+          if (!ok) return { isError: true, content: [{ type: "text" as const, text: "사용자가 GitHub 레포 정보 수정을 거부했습니다." }] };
+          const r = await gh.updateRepoMeta(input);
+          extraCtx.onGitHubChanged?.();
+          return { content: [{ type: "text" as const, text: `레포 꾸미기 완료 (${r.fullName}): ${r.description} · 토픽 [${r.topics.join(", ")}]` }] };
+        });
+        mcp.registerTool("github_create_repo", {
+          description: "Create a new GitHub repository (including special <username>/<username> profile README repo). Requires user approval.",
+          inputSchema: {
+            name: z.string(),
+            description: z.string().optional(),
+            isPrivate: z.boolean().optional(),
+          },
+        }, async (input, extra) => {
+          const sig = AbortSignal.any([controller.signal, extra.signal]);
+          const ok = extraCtx.approveExternalWrite
+            ? await extraCtx.approveExternalWrite(
+                `GitHub 새 레포 생성 · ${input.name}`,
+                `에이전트가 사용자의 GitHub 계정에 새 레포지토리('${input.name}')를 생성하려고 합니다. 계정 저장소가 새로 만들어지므로 확인이 필요합니다.`,
+                `이름: ${input.name}\n공개 범위: ${input.isPrivate ? "비공개(Private)" : "공개(Public)"}\n설명: ${input.description || "-"}`,
+                sig,
+              )
+            : true;
+          if (!ok) return { isError: true, content: [{ type: "text" as const, text: "사용자가 GitHub 레포 생성을 거부했습니다." }] };
+          const r = await gh.createRepo({ ...input, autoInit: true });
+          extraCtx.onGitHubChanged?.();
+          return { content: [{ type: "text" as const, text: `새 GitHub 레포 생성 완료: ${r.fullName} (${r.htmlUrl})` }] };
+        });
+        mcp.registerTool("github_create_issue", {
+          description: "Create a GitHub issue in a repository. Requires user approval.",
+          inputSchema: { owner: z.string(), repo: z.string(), title: z.string(), body: z.string().optional() },
+        }, async ({ owner, repo, title, body }, extra) => {
+          const sig = AbortSignal.any([controller.signal, extra.signal]);
+          const ok = extraCtx.approveExternalWrite
+            ? await extraCtx.approveExternalWrite(
+                `GitHub 이슈 생성 · ${owner}/${repo}`,
+                `에이전트가 ${owner}/${repo}에 새 GitHub 이슈를 등록하려고 합니다. 외부에 게시되므로 실행 전 사용자 확인이 필요합니다.`,
+                `제목: ${title}\n\n${(body || "").slice(0, 1500)}`,
+                sig,
+              )
+            : true;
+          if (!ok) return { isError: true, content: [{ type: "text" as const, text: "사용자가 이슈 생성을 거부했습니다." }] };
+          const issue = await gh.createIssue(owner, repo, title, body || "");
+          return { content: [{ type: "text" as const, text: `이슈 #${issue.number} 등록 완료: ${issue.htmlUrl}` }] };
+        });
+      }
+
+      // 6) Google 5종 연동 MCP 도구 (uvx 없이 직접 Google OAuth API 호출)
+      if (extraCtx?.google?.getStatus().connected) {
+        const g = extraCtx.google;
+        mcp.registerTool("google_overview", {
+          description: "Get today's Google Calendar events, recent Gmail inbox messages, and Drive/Docs/Sheets files.",
+          inputSchema: {},
+        }, async () => {
+          const ov = await g.fetchOverview(true);
+          return { content: [{ type: "text" as const, text: ov.summaryText }] };
+        });
+        mcp.registerTool("google_gmail_draft", {
+          description: "Create a Gmail draft (never auto-sends). Requires user approval.",
+          inputSchema: { to: z.string(), subject: z.string(), body: z.string() },
+        }, async ({ to, subject, body }, extra) => {
+          const sig = AbortSignal.any([controller.signal, extra.signal]);
+          const ok = extraCtx.approveExternalWrite
+            ? await extraCtx.approveExternalWrite(
+                `Gmail 초안 작성 · ${to}`,
+                "연결된 Google 계정의 Gmail 임시보관함에 새 메일 초안을 생성하려고 합니다. 계정 데이터가 변경되므로 실행 전 확인이 필요합니다.",
+                `받는 사람: ${to}\n제목: ${subject}\n\n${body}`,
+                sig,
+              )
+            : true;
+          if (!ok) return { isError: true, content: [{ type: "text" as const, text: "사용자가 Gmail 초안 작성을 거부했습니다." }] };
+          const d = await g.createGmailDraft(to, subject, body);
+          return { content: [{ type: "text" as const, text: `Gmail 초안 저장 완료 (draftId: ${d.id})` }] };
+        });
+        mcp.registerTool("google_calendar_create", {
+          description: "Create a Google Calendar event. Requires user approval.",
+          inputSchema: { title: z.string(), startIso: z.string(), endIso: z.string().optional(), description: z.string().optional() },
+        }, async (input, extra) => {
+          const sig = AbortSignal.any([controller.signal, extra.signal]);
+          const ok = extraCtx.approveExternalWrite
+            ? await extraCtx.approveExternalWrite(
+                `Google 일정 추가 · ${input.title}`,
+                "연결된 Google Calendar에 새 일정을 등록하려고 합니다. 캘린더에 직접 기록되므로 실행 전 사용자 승인이 필요합니다.",
+                `제목: ${input.title}\n시작: ${input.startIso}\n설명: ${input.description ?? "-"}`,
+                sig,
+              )
+            : true;
+          if (!ok) return { isError: true, content: [{ type: "text" as const, text: "사용자가 일정 추가를 거부했습니다." }] };
+          const ev = await g.createCalendarEvent(input);
+          return { content: [{ type: "text" as const, text: `일정 등록 완료: ${ev.title} (${ev.start})` }] };
+        });
+        mcp.registerTool("google_drive_search", {
+          description: "Search Google Drive, Docs, Sheets, and Slides files.",
+          inputSchema: { query: z.string().optional(), kind: z.enum(["all", "doc", "sheet", "slide"]).optional() },
+        }, async ({ query, kind }) => {
+          const files = await g.listDriveFiles(query ?? "", kind ?? "all", 15);
+          const text = files.length
+            ? files.map((f) => `[${f.kind.toUpperCase()}] ${f.name} — ${f.webViewLink ?? f.id}`).join("\n")
+            : "검색된 Google Drive 파일이 없습니다.";
+          return { content: [{ type: "text" as const, text }] };
+        });
+      }
+
+      res.once("close", () => {
+        controller.abort();
+        void mcp.close();
+      });
+      try {
+        await mcp.connect(transport);
+        await transport.handleRequest(req, res);
+      } catch {
+        if (!res.headersSent) res.writeHead(500).end();
+        else res.end();
+      }
+    });
+    this.listener = listener;
+    listener.unref();
+    return new Promise((resolve, reject) => {
+      listener.once("error", reject);
+      listener.listen(0, "127.0.0.1", () => {
+        listener.off("error", reject);
+        resolve((listener.address() as AddressInfo).port);
+      });
+    });
+  }
+}
