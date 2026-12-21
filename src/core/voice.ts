@@ -524,12 +524,14 @@ export class LocalWhisperStt {
       stride_length_s: 5,
     });
     const rawText = (result?.text ?? "").trim();
-    // Whisper 무음·잡음 환각 문구 제거
-    const cleaned = rawText
-      .replace(/^\[(?:BLANK_AUDIO|음악|박수|웃음|Silence|Music)\]$/i, "")
-      .replace(/^\((?:음악|박수|웃음|무음)\)$/i, "")
-      .replace(/^(?:시청해\s*주셔서\s*감사합니다|구독과\s*좋아요.*|이\s*영상은\s*영상이\s*많이\s*남겨주셔서\s*감사합니다|MBC\s*뉴스.*|고맙습니다\.?|감사합니다\.?|Thank\s+you\s+for\s+watching\.?|Thanks\s+for\s+watching\.?|Subtitles\s+by.*)$/i, "")
-      .trim();
+    // Whisper 무음·잡음 환각 문구 제거 (문장부호 포함)
+    const normalized = rawText.replace(/[.!?,~…\s]+$/g, "").trim();
+    const cleaned =
+      /^\[(?:BLANK_AUDIO|음악|박수|웃음|Silence|Music)\]$/i.test(rawText) ||
+      /^\((?:음악|박수|웃음|무음)\)$/i.test(rawText) ||
+      /^(?:시청해\s*주셔서\s*감사합니다|구독과\s*좋아요.*|이\s*영상은.*감사합니다|영상.*감사합니다|다음\s*영상에서.*|자막\s*(?:제공|제작|번역).*|(?:MBC|KBS|SBS|YTN)\s*뉴스.*|고맙습니다|감사합니다|Thank\s+you\s+for\s+watching|Thanks\s+for\s+watching|Subtitles\s+by.*)$/i.test(normalized)
+        ? ""
+        : rawText;
     return { text: cleaned, engine: `local-whisper:${modelId}`, durationMs: Date.now() - started };
   }
 }

@@ -1223,7 +1223,9 @@ async function send() {
     window.ultronUi?.onSentinelLog?.("PILOT", `자율 제어 시작: ${goal}`, "warn");
     try {
       const res = await call("pilotRun", goal, 6);
-      window.ultronUi?.onSentinelLog?.("PILOT", `완료 (${res?.status || "done"} · ${res?.steps?.length || 0}단계)`, res?.status === "error" ? "danger" : "ok");
+      const steps = res?.logs?.length ?? res?.step ?? 0;
+      window.ultronUi?.onSentinelLog?.("PILOT", `완료 (${res?.status || "done"} · ${steps}단계)${res?.summary ? ` — ${res.summary}` : ""}`, res?.status === "error" ? "danger" : "ok");
+      if (res?.summary) showAssistantReply(`[Pilot · ${res.status}]\n${res.summary}`);
     } catch { /* call에서 토스트 */ }
     return;
   }
@@ -2059,7 +2061,7 @@ api.onEvent((e) => {
     }
   } else if (e.type === "pilot" && state) {
     state.pilot = e.pilot;
-    const lastStep = e.pilot?.steps?.[e.pilot.steps.length - 1];
+    const lastStep = e.pilot?.logs?.[e.pilot.logs.length - 1];
     if (lastStep) {
       window.ultronUi?.onSentinelLog?.("PILOT", `${lastStep.action || "step"}: ${lastStep.detail || lastStep.status}`, lastStep.status === "error" || lastStep.status === "blocked" ? "danger" : "ok");
     }
@@ -2117,6 +2119,9 @@ api.onEvent((e) => {
     }
     renderHud();
     if (tab === "routines") renderPanel();
+  } else if (e.type === "proactiveResult") {
+    if (e.reply) showAssistantReply(e.reply);
+    window.ultronUi?.onSentinelLog?.("ASSISTANT", String(e.reply || "").split("\n")[0], "ok");
   } else if (e.type === "docSaved" && state) {
     state.docCount = (state.docCount || 0) + 1;
     renderHud();

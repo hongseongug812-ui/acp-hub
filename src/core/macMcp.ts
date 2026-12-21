@@ -408,7 +408,10 @@ export class MacMcp {
         }, async ({ days }) => {
           const evs = await apple.listUpcomingEvents(days ?? 3);
           const text = evs.length
-            ? evs.map((e) => `- [${e.calendar}] ${e.title} · ${e.start.slice(0, 16).replace("T", " ")}${e.location ? ` (${e.location})` : ""}`).join("\n")
+            ? evs.map((e) => {
+                const when = new Date(e.start).toLocaleString("ko-KR", { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+                return `- [${e.calendar}] ${e.title} · ${when}${e.location ? ` (${e.location})` : ""}`;
+              }).join("\n")
             : "예정된 Apple 캘린더 일정이 없습니다.";
           return { content: [{ type: "text" as const, text }] };
         });

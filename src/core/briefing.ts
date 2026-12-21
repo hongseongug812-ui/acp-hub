@@ -140,13 +140,16 @@ export async function buildBriefingData(hub: Hub, timers: AssistantTimer[] = [])
   let appleReminders: AppleReminderItem[] = [];
   if (hub.apple.supported) {
     try {
-      const ov = await Promise.race([
-        hub.apple.overview(2),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+      const pair = await Promise.race([
+        Promise.all([
+          hub.apple.listUpcomingEvents(3).catch(() => [] as AppleCalendarEvent[]),
+          hub.apple.listReminders(12).catch(() => [] as AppleReminderItem[]),
+        ]),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 6500)),
       ]);
-      if (ov) {
-        appleEvents = ov.events.slice(0, 8);
-        appleReminders = ov.reminders.slice(0, 8);
+      if (pair) {
+        appleEvents = pair[0].slice(0, 8);
+        appleReminders = pair[1].slice(0, 8);
       }
     } catch { /* 권한 미허용 또는 타임아웃 시 생략 */ }
   }
@@ -211,7 +214,10 @@ export async function buildBriefingData(hub: Hub, timers: AssistantTimer[] = [])
 
   if (appleEvents.length || appleReminders.length) {
     lines.push("", "## Apple 캘린더 · 미리알림");
-    for (const ev of appleEvents) lines.push(`- [일정/${ev.calendar}] ${ev.title} (${ev.start.slice(5, 16).replace("T", " ")})`);
+    for (const ev of appleEvents) {
+      const when = new Date(ev.start).toLocaleString("ko-KR", { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+      lines.push(`- [일정/${ev.calendar}] ${ev.title} (${when})`);
+    }
     for (const rm of appleReminders) lines.push(`- [할 일/${rm.list}] ${rm.name}${rm.due ? ` (마감 ${rm.due.slice(0, 10)})` : ""}`);
   }
 

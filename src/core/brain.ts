@@ -137,6 +137,7 @@ export function pickBestOllamaModel(installed: string[], preferred: string, kind
 
 export class HybridBrain {
   private ollamaTagsCache?: { at: number; url: string; models: string[] };
+  private omnirouteDownUntil = 0;
 
   constructor(
     private readonly getBrainCfg: () => BrainConfig,
@@ -222,8 +223,17 @@ export class HybridBrain {
 
     const attempts: Array<() => Promise<BrainResponse>> = [];
     if (!useLocalOnly) {
-      if (cfg.omnirouteUrl.trim()) {
-        attempts.push(() => this.callOpenAiCompat("omniroute", cfg.omnirouteUrl, cfg.omnirouteModel, cfg.omnirouteApiKey, messages, sec, start, opts));
+      if (cfg.omnirouteUrl.trim() && Date.now() >= this.omnirouteDownUntil) {
+        attempts.push(async () => {
+          try {
+            return await this.callOpenAiCompat("omniroute", cfg.omnirouteUrl, cfg.omnirouteModel, cfg.omnirouteApiKey, messages, sec, start, { ...opts, timeoutMs: Math.min(opts.timeoutMs ?? 20_000, 8_000) });
+          } catch (e) {
+            if (/ECONNREFUSED|fetch failed|abort|timeout/i.test(String((e as Error).message))) {
+              this.omnirouteDownUntil = Date.now() + 60_000;
+            }
+            throw e;
+          }
+        });
       }
       if (cfg.byokUrl.trim() && cfg.byokModel.trim()) {
         attempts.push(() => this.callOpenAiCompat("byok", cfg.byokUrl, cfg.byokModel, cfg.byokApiKey, messages, sec, start, opts));
@@ -302,7 +312,7 @@ export class HybridBrain {
       model,
       stream: false,
       keep_alive: "10m",
-      ...(opts.maxTokens ? { options: { num_predict: opts.maxTokens } } : {}),
+      options: { num_predict: opts.maxTokens ?? 550 },
       messages: messages.map((m) => ({
         role: m.role,
         content: m.content,

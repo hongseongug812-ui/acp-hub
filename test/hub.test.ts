@@ -1290,8 +1290,11 @@ test("진짜 개인 비서 4종: GitHub MCP 도구함 · Apple 자연어 일정 
   assert.ok(statuses.some((s) => s.id === "playwright" && s.ready));
   assert.ok(statuses.some((s) => s.id === "context7" && s.ready));
   assert.ok(statuses.some((s) => s.id === "apple-mcp" && s.ready));
+  assert.ok(statuses.some((s) => s.id === "sequential-thinking" && s.binAvailable));
   const servers = buildPresetMcpServers(presetMap, "darwin", (bin) => bin === "npx");
   assert.ok(servers.some((s) => s.name === "gh_playwright" && "command" in s && s.command === "npx"));
+  const appleSrv = servers.find((s) => s.name === "gh_apple_mcp");
+  assert.ok(appleSrv && "args" in appleSrv && appleSrv.args.includes("apple-mcp") && !appleSrv.args.some((a) => a.includes("@roebot0")));
 
   // 2) Apple 네이티브 자연어 일정 파싱 & AppleScript 안전 이스케이프
   const refNow = new Date(2026, 11, 20, 10, 0, 0);

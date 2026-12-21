@@ -344,7 +344,7 @@ export class DocInbox {
             { role: "system", content: "정확한 JSON 객체만 출력하는 문서 요약 비서입니다. 코드펜스 없이 JSON만 반환하세요." },
             { role: "user", content: prompt },
           ],
-          { forceLocal: true },
+          { forceLocal: true, timeoutMs: 35_000, maxTokens: 240 },
         );
         const match = r.text.match(/\{[\s\S]*\}/);
         if (match) {
@@ -444,7 +444,7 @@ export class DocInbox {
         { role: "system", content: "제공된 문서 내용에만 근거해 한국어로 정확하고 간결하게 답변하는 개인 비서입니다." },
         { role: "user", content: `[문서: ${doc.fileName}]\n${full}\n\n[질문]\n${question}` },
       ],
-      { forceLocal: true },
+      { forceLocal: true, timeoutMs: 40_000, maxTokens: 380 },
     );
     return { answer: res.text, provider: res.provider, model: res.model };
   }

@@ -500,7 +500,7 @@ export class LinkVault {
               content: `플랫폼: ${meta.platform}\n작성자: ${meta.author}\n제목: ${meta.title}\n본문 발췌: ${safeExcerpt.slice(0, 900)}\n사용자 메모: ${cleanMemo || "(없음)"}`,
             },
           ],
-          { timeoutMs: 35_000, maxTokens: 450 },
+          { timeoutMs: 35_000, maxTokens: 260 },
         );
         const block = /```(?:json)?\s*([\s\S]*?)```/.exec(res.text)?.[1] ?? res.text.slice(res.text.indexOf("{"), res.text.lastIndexOf("}") + 1);
         const parsed = JSON.parse(block) as Partial<typeof analysis>;

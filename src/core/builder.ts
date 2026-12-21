@@ -256,7 +256,7 @@ export class ProjectBuilder {
           },
           { role: "user", content: `만들고 싶은 프로젝트:\n${idea}${linkContext}` },
         ],
-        { timeoutMs: 45_000, maxTokens: 1200 },
+        { timeoutMs: 45_000, maxTokens: 600 },
       );
       const block = /```(?:json)?\s*([\s\S]*?)```/.exec(res.text)?.[1] ?? res.text.slice(res.text.indexOf("{"), res.text.lastIndexOf("}") + 1);
       const parsed = JSON.parse(block) as Partial<typeof plan>;

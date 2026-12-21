@@ -815,7 +815,7 @@
           evCol.append(el("strong", "", `다가오는 일정 (${ov.events.length})`));
           if (ov.events.length) {
             for (const e of ov.events.slice(0, 6)) {
-              evCol.append(el("div", "meta", `• [${e.calendar}] ${e.title} · ${e.start.slice(5, 16).replace("T", " ")}`));
+              evCol.append(el("div", "meta", `• [${e.calendar}] ${e.title} · ${fmt(e.start)}`));
             }
           } else {
             evCol.append(el("div", "meta", "향후 3일간 일정 없음"));
@@ -833,6 +833,7 @@
               await loadApple();
             } finally { evBtn.disabled = false; }
           };
+          evIn.addEventListener("keydown", (e) => { if (!e.isComposing && e.key === "Enter") { e.preventDefault(); evBtn.click(); } });
           evCol.append(evIn, evBtn);
 
           const remCol = el("div", "card");
@@ -857,6 +858,7 @@
               await loadApple();
             } finally { remBtn.disabled = false; }
           };
+          remIn.addEventListener("keydown", (e) => { if (!e.isComposing && e.key === "Enter") { e.preventDefault(); remBtn.click(); } });
           remCol.append(remIn, remBtn);
 
           const noteCol = el("div", "card");
@@ -871,7 +873,7 @@
           const noteTitle = el("input");
           noteTitle.placeholder = "메모 제목";
           const noteBody = el("input");
-          noteBody.placeholder = "메모 내용";
+          noteBody.placeholder = "메모 내용 (Enter 저장)";
           const noteBtn = el("button", "primary", "메모 저장");
           noteBtn.onclick = async () => {
             if (!noteBody.value.trim() && !noteTitle.value.trim()) return;
@@ -884,6 +886,7 @@
               await loadApple();
             } finally { noteBtn.disabled = false; }
           };
+          noteBody.addEventListener("keydown", (e) => { if (!e.isComposing && e.key === "Enter") { e.preventDefault(); noteBtn.click(); } });
           noteCol.append(noteTitle, noteBody, noteBtn);
 
           appleBox.replaceChildren(evCol, remCol, noteCol);
@@ -1013,6 +1016,7 @@
           await refresh();
         } finally { rBtn.disabled = false; }
       };
+      rIn.addEventListener("keydown", (e) => { if (!e.isComposing && e.key === "Enter") { e.preventDefault(); rBtn.click(); } });
       const addRow = el("div", "row");
       addRow.append(rSpeak, rBtn);
       addCard.append(rIn, addRow);
@@ -1366,12 +1370,23 @@
         }
 
         const sideCard = el("section", "card");
-        sideCard.append(el("h2", "", "연동 서비스 · Google · 최근 자료함"));
+        sideCard.append(el("h2", "", "Apple 일정 · 연동 서비스 · 최근 자료함"));
         const intRow = el("div", "tagList");
         for (const i of d.integrations || []) {
           intRow.append(el("span", `pill ${i.on ? "ok" : ""}`, `${i.name}: ${i.on ? "ON" : "OFF"}`));
         }
         sideCard.append(intRow);
+        if (d.appleEvents?.length || d.appleReminders?.length) {
+          const apBox = el("div", "bpTask");
+          apBox.append(el("strong", "", `Apple 캘린더 (${d.appleEvents?.length || 0}) · 미리알림 (${d.appleReminders?.length || 0})`));
+          for (const ev of (d.appleEvents || []).slice(0, 4)) {
+            apBox.append(el("div", "meta", `• [${ev.calendar}] ${ev.title} · ${fmt(ev.start)}`));
+          }
+          for (const rm of (d.appleReminders || []).slice(0, 4)) {
+            apBox.append(el("div", "meta", `☐ [${rm.list}] ${rm.name}`));
+          }
+          sideCard.append(apBox);
+        }
         if (d.google?.summaryText) {
           sideCard.append(el("pre", "codeBox", d.google.summaryText));
         }
@@ -3090,9 +3105,10 @@
           "pilotDescribeScreen",
           "현재 Mac 화면에서 사용자가 작업 중인 내용과 눈에 띄는 알림·오류·핵심 정보를 한국어 3문장 이내로 보고해 줘.",
         );
-        const text = res?.text || String(res || "");
-        pushSentinelFeed("VISION", text, "ok");
-        bridge.showAssistantReply(`[Sentinel 화면 스캔 · ${res?.provider || "local"}/${res?.model || "vision"}]\n${text}`);
+        const text = (res?.answer || res?.text || "").trim();
+        const modeTag = res?.usedVision ? "로컬 비전 분석" : "OS 접근성 UI 요약";
+        pushSentinelFeed("VISION", text || "화면 정보를 읽지 못했습니다.", res?.usedVision ? "ok" : "warn");
+        bridge.showAssistantReply(`[Sentinel 화면 스캔 · ${modeTag}]\n${text}`);
         if (sentinelAutoSpeak && text) void speakText(text);
       } catch (e) {
         pushSentinelFeed("SCAN ERR", String(e?.message || e), "danger");
@@ -3117,7 +3133,10 @@
       pushSentinelFeed("PILOT", `자율 제어 시작: ${raw}`, "warn");
       try {
         const res = await bridge.call("pilotRun", raw, 6);
-        pushSentinelFeed("PILOT", `종료 (${res?.status || "done"} · ${res?.steps?.length || 0}단계)`, res?.status === "error" ? "danger" : "ok");
+        const steps = res?.logs?.length ?? res?.step ?? 0;
+        const summary = res?.summary ? ` — ${res.summary}` : "";
+        pushSentinelFeed("PILOT", `종료 (${res?.status || "done"} · ${steps}단계)${summary}`, res?.status === "error" ? "danger" : "ok");
+        if (res?.summary) bridge.showAssistantReply(`[Sentinel Pilot · ${res.status}]\n${res.summary}`);
       } catch (e) {
         pushSentinelFeed("PILOT ERR", String(e?.message || e), "danger");
       }

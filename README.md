@@ -45,7 +45,7 @@ ACP(Agent Client Protocol) 클라이언트와 MCP(Model Context Protocol) 서버
 - **Mac 제어 & 데스크톱 파일럿**: 자연어로 앱 실행/전환, URL 열기, 타이머, 클립보드, 화면 캡처, 한국어 텍스트 붙여넣기 입력을 안전하게 실행합니다.
 
 ### 6. 진짜 개인 비서화 4종 팩 (GitHub MCP · Apple 일상 앱 · 능동 루틴 · 문서 인박스)
-- **원클릭 GitHub MCP 도구함 (`mcpCatalog.ts`)**: `AaronRoeF/apple-mcp`, `microsoft/playwright-mcp`, `upstash/context7-mcp`, `steipete/macos-automator-mcp`, `zcaceres/fetch-mcp`, `modelcontextprotocol/servers`, `microsoft/markitdown`, `screenpipe/screenpipe`를 JSON 편집 없이 스위치 ON/OFF로 전 에이전트에 동시 장착합니다.
+- **원클릭 GitHub MCP 도구함 (`mcpCatalog.ts`)**: `supermemoryai/apple-mcp`, `microsoft/playwright-mcp`, `upstash/context7-mcp`, `steipete/macos-automator-mcp`, `zcaceres/fetch-mcp`, `modelcontextprotocol/servers` (Memory Graph · Sequential Thinking), `microsoft/markitdown`, `screenpipe/screenpipe`를 JSON 편집 없이 스위치 ON/OFF로 전 에이전트에 동시 장착합니다.
 - **네이티브 Apple 일상 비서 (`apple.ts`)**: Google OAuth 설정 없이도 macOS **Apple 캘린더 · 미리알림 · 메모**를 자연어(`"내일 오후 3시 팀 미팅 캘린더에 잡아줘"`, `"할 일에 과제 제출 추가해 줘"`)와 MCP 도구로 즉시 제어합니다.
 - **스마트 클립보드 & Heartbeat 능동 루틴 (`proactive.ts`)**: ⌘C 복사 시 링크·에러 로그·일정·영문 글을 로컬에서 판별해 원클릭 제안을 띄우고(비밀번호·API 키·OTP 자동 차단), `"매일 아침 8시 30분에 오늘 일정 브리핑해 줘"` 같은 자연어 반복 루틴을 백그라운드에서 자동 실행합니다.
 - **드래그 & 드롭 문서 인박스 (`docInbox.ts`)**: PDF·PPTX·DOCX·XLSX·코드·이미지를 메인 창 또는 플로팅 펫에 끌어다 놓으면 로컬 추출 → AI 요약 → SQLite 뇌 DB · Obsidian 저장 + 문서 Q&A를 원스톱 처리합니다.

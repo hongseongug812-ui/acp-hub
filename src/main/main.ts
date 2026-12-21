@@ -237,7 +237,8 @@ type AssistantEvent =
   | { type: "timerDue"; timer: AssistantTimer }
   | { type: "hudMode"; mode: "nexus" | "orb" | "sentinel" | "vision" }
   | { type: "openTab"; tab: string }
-  | { type: "forwardPrompt"; text: string };
+  | { type: "forwardPrompt"; text: string }
+  | { type: "proactiveResult"; reply: string; openTab?: string };
 
 function send(e: HubEvent | AssistantEvent) {
   win?.webContents.send("hub:event", e);
@@ -1117,6 +1118,7 @@ function handlers(): Record<string, Handler> {
       const sug = hub.proactive.getActiveSuggestion();
       if (!sug || (id && sug.id !== id)) throw new Error("처리할 능동 제안이 없습니다.");
       hub.proactive.dismissSuggestion(sug.id);
+      let out: { reply: string; openTab?: string };
       if (sug.action === "curate-link") {
         const { urls, memo } = extractUrlsAndMemo(sug.payload);
         const items = await hub.links.curateUrls(urls, { memo });
@@ -1124,39 +1126,47 @@ function handlers(): Record<string, Handler> {
           hub.knowledge.recordLinkWork(link);
           send({ type: "linkSaved", link });
         }
-        return {
+        out = {
           openTab: "links",
           reply: items.map((l) => `자료함 #${l.num} 저장 완료 · [${l.category}] ${l.title}\n${l.summary}`).join("\n\n"),
         };
-      }
-      if (sug.action === "add-schedule") {
+      } else if (sug.action === "add-schedule") {
         const parsed = parseKoreanScheduleInput(sug.payload);
         if (!parsed) throw new Error("일정 날짜/시간을 해석하지 못했습니다.");
         const ev = await hub.apple.createCalendarEvent({ title: parsed.title, start: parsed.start, end: parsed.end });
-        return { reply: `Apple 캘린더 등록 완료 · [${ev.calendar}] ${ev.title} (${new Date(ev.start).toLocaleString("ko-KR")})` };
+        out = { reply: `Apple 캘린더 등록 완료 · [${ev.calendar}] ${ev.title} (${new Date(ev.start).toLocaleString("ko-KR")})` };
+      } else if (sug.action === "diagnose-error") {
+        const r = await hub.brain.chat(
+          [
+            { role: "system", content: "오류 로그와 스택트레이스를 보고 1) 핵심 원인, 2) 즉시 실행할 해결 방법 2~3가지를 한국어로 아주 간결하게 진단하라." },
+            { role: "user", content: sug.payload },
+          ],
+          { timeoutMs: 35_000, maxTokens: 300 },
+        );
+        out = { reply: `[스마트 클립보드 오류 진단 · ${r.provider}/${r.model}]\n${r.text}` };
+      } else if (sug.action === "summarize-ko") {
+        const r = await hub.brain.chat(
+          [
+            { role: "system", content: "영문 텍스트의 핵심 내용을 한국어 불릿 3줄로 정확하고 자연스럽게 번역·요약하라." },
+            { role: "user", content: sug.payload },
+          ],
+          { timeoutMs: 35_000, maxTokens: 300 },
+        );
+        out = { reply: `[스마트 클립보드 한국어 요약 · ${r.provider}/${r.model}]\n${r.text}` };
+      } else if (sug.action === "review-code") {
+        const r = await hub.brain.chat(
+          [
+            { role: "system", content: "코드 스니펫의 잠재 버그·보안 위험·개선 포인트를 한국어 3~4줄로 핵심만 리뷰하라." },
+            { role: "user", content: sug.payload },
+          ],
+          { timeoutMs: 35_000, maxTokens: 300 },
+        );
+        out = { reply: `[스마트 클립보드 빠른 코드 리뷰 · ${r.provider}/${r.model}]\n${r.text}` };
+      } else {
+        out = { reply: sug.preview };
       }
-      if (sug.action === "diagnose-error") {
-        const r = await hub.brain.chat([
-          { role: "system", content: "오류 로그와 스택트레이스를 보고 1) 핵심 원인, 2) 즉시 실행할 해결 방법 2~3가지를 한국어로 아주 간결하게 진단하라." },
-          { role: "user", content: sug.payload },
-        ]);
-        return { reply: `[스마트 클립보드 오류 진단 · ${r.provider}/${r.model}]\n${r.text}` };
-      }
-      if (sug.action === "summarize-ko") {
-        const r = await hub.brain.chat([
-          { role: "system", content: "영문 텍스트의 핵심 내용을 한국어 불릿 3줄로 정확하고 자연스럽게 번역·요약하라." },
-          { role: "user", content: sug.payload },
-        ]);
-        return { reply: `[스마트 클립보드 한국어 요약 · ${r.provider}/${r.model}]\n${r.text}` };
-      }
-      if (sug.action === "review-code") {
-        const r = await hub.brain.chat([
-          { role: "system", content: "코드 스니펫의 잠재 버그·보안 위험·개선 포인트를 한국어 3~4줄로 핵심만 리뷰하라." },
-          { role: "user", content: sug.payload },
-        ]);
-        return { reply: `[스마트 클립보드 빠른 코드 리뷰 · ${r.provider}/${r.model}]\n${r.text}` };
-      }
-      return { reply: sug.preview };
+      send({ type: "proactiveResult", reply: out.reply, openTab: out.openTab });
+      return out;
     },
     routinesList: () => hub.proactive.listRoutines(),
     routinesAddNatural: (instruction: string, speak = false) => {
