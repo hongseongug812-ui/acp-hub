@@ -17,6 +17,7 @@ import { Hub } from "../src/core/hub.js";
 import { KnowledgeFlywheel } from "../src/core/knowledge.js";
 import { detectPlatform, extractUrlsAndMemo, LinkVault, shouldAutoCurateLinks } from "../src/core/links.js";
 import { buildPresetMcpServers, listMcpPresetStatuses, RECOMMENDED_PRESET_IDS } from "../src/core/mcpCatalog.js";
+import { LocalEngines, parseEngineText, unloadOllamaModels, type EngineDef, type EngineStatus } from "../src/core/localEngines.js";
 import { compactTranscript, MemoryStore } from "../src/core/memory.js";
 import { classifyNewsItem, NewsRadar, parseRssOrAtom } from "../src/core/news.js";
 import { prepareOrchestratedPrompt } from "../src/core/orchestrator.js";
@@ -29,7 +30,7 @@ import { PhoneLink, RemoteGateway } from "../src/core/remote.js";
 import { checkSsrfUrl, checkVisionPrivacy, defaultSecurityConfig, detectPromptInjection, scrubSensitiveData, wrapUntrustedData } from "../src/core/security.js";
 import { LearningLoop, SkillManager } from "../src/core/skills.js";
 import { AUDIT_MAX_BYTES, Store } from "../src/core/store.js";
-import { defaultConfig, migrateConfig } from "../src/core/config.js";
+import { defaultConfig, loadConfig, migrateConfig } from "../src/core/config.js";
 import { orderTasks, parsePlan } from "../src/core/council.js";
 import { genericMacRequest, parseMacText } from "../src/core/mac.js";
 import { inferRoom, parseLabCommand } from "../src/core/command.js";
@@ -845,6 +846,9 @@ test("OpenUltron 스킬(SKILL.md) · 자가 학습 루프(SkillDiscovery) · 특
 
 test("OpenUltron 즉시 명령 & Pilot Mode: 민감 입력 차단, 위험 클릭 승인 게이트, 긴급 중단", async () => {
   assert.deepEqual(parseAssistantText("지금 몇 시야"), { type: "time" });
+  for (const q of ["너 기능 뭐있어", "기능 뭐 있어?", "너희 뭐 할 수 있어", "어떤 기능이 있어?", "기능 소개해줘", "자기소개 좀 해줘"]) assert.deepEqual(parseAssistantText(q), { type: "tour" }, q);
+  assert.deepEqual(parseAssistantText("도움말"), { type: "help" });
+  assert.notEqual(parseAssistantText("로그인 기능 설명해줘")?.type, "tour");
   assert.deepEqual(parseAssistantText("센티넬 모드 켜줘"), { type: "hud-mode", mode: "sentinel" });
   assert.deepEqual(parseAssistantText("파일럿 모드 계산기 열어줘"), { type: "pilot", goal: "계산기 열어줘" });
   assert.equal(parseMacText("볼륨 45으로 맞춰줘")?.action, "volume");
@@ -1376,4 +1380,282 @@ test("진짜 개인 비서 4종: GitHub MCP 도구함 · Apple 자연어 일정 
   assert.equal(recorded.length, 1);
   assert.equal(inbox.list({ query: "FTS5" }).length, 1);
   await assert.rejects(() => inbox.ingestFile(secretEnv, { useAi: false }), /민감 파일/);
+});
+
+// ───────── 로컬 AI 엔진 스위치 ─────────
+
+async function freePort(): Promise<number> {
+  const s = net.createServer();
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  const { port } = s.address() as net.AddressInfo;
+  await new Promise<void>((r) => s.close(() => r()));
+  return port;
+}
+
+async function until(check: () => boolean | Promise<boolean>, label: string, ms = 8000) {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error(`시간 초과: ${label}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+const alive = (pid: number) => {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+};
+
+/** 자식 프로세스를 하나 더 띄우고 /who에 이름을 답하는 가짜 엔진 */
+function fakeEngine(dir: string, id: EngineDef["id"], port: number, body = ""): EngineDef {
+  const script = path.join(dir, `${id}.cjs`);
+  fs.writeFileSync(script, body || `
+    const { spawn } = require("node:child_process");
+    const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    require("node:fs").writeFileSync(${JSON.stringify(path.join(dir, `${id}.worker`))}, String(worker.pid));
+    console.log("\\u001b[32mready ${id}\\u001b[0m");
+    require("node:http").createServer((_q, r) => r.end("${id}")).listen(${port}, "127.0.0.1");
+  `);
+  return {
+    id, name: id, description: "", command: process.execPath, args: [script], cwd: dir, port, startTimeoutMs: 5000,
+    probe: async () => (await (await fetch(`http://127.0.0.1:${port}/who`)).text()) === id,
+  };
+}
+
+test("로컬 엔진: 켜기·끄기, 자식 프로세스 정리, 동시에 하나만, 전환", async () => {
+  const dir = fs.mkdtempSync(path.join(tmp, "eng-"));
+  const defs = [fakeEngine(dir, "glimmer", await freePort()), fakeEngine(dir, "studio3d", await freePort())];
+  const ready: string[] = [];
+  let freed = 0;
+  const eng = new LocalEngines(dir, { onReady: (s) => ready.push(s.id), beforeStart: async () => { freed++; } }, defs, 25, 3000);
+  const st = (id: string) => eng.list().find((x) => x.id === id) as EngineStatus;
+  try {
+    assert.equal((await eng.start("glimmer")).state, "starting");
+    await until(() => st("glimmer").state === "running", "glimmer 준비");
+    assert.deepEqual([ready, freed, eng.isOn("glimmer")], [["glimmer"], 1, true]);
+    assert.equal(eng.readLog("glimmer"), "ready glimmer", "색상 코드는 지운다");
+
+    await assert.rejects(eng.start("studio3d"), /하나만/);
+    assert.equal(st("glimmer").state, "running", "거절되면 기존 엔진은 그대로");
+
+    const worker = Number(fs.readFileSync(path.join(dir, "glimmer.worker"), "utf8"));
+    assert.ok(alive(worker));
+    await eng.start("studio3d", { switchOver: true });
+    assert.equal(st("glimmer").state, "stopped");
+    await until(() => !alive(worker), "작업 프로세스 정리");
+    await until(() => st("studio3d").state === "running", "studio3d 준비");
+
+    assert.equal((await eng.stop("studio3d")).state, "stopped");
+    assert.equal(eng.hasOwned(), false);
+    await assert.rejects(fetch(`http://127.0.0.1:${defs[1].port}/`));
+  } finally {
+    await eng.stopAll();
+  }
+});
+
+test("로컬 엔진: 미설치, 실행 중 종료, 다른 프로그램의 포트, 밖에서 켠 것, 비정상 종료 뒤 이어받기", async () => {
+  const dir = fs.mkdtempSync(path.join(tmp, "eng2-"));
+  const port = await freePort();
+  const def = fakeEngine(dir, "glimmer", port);
+
+  const missing = new LocalEngines(dir, {}, [{ ...def, command: "/없는/명령" }], 25);
+  assert.equal(missing.list()[0].state, "missing");
+  await assert.rejects(missing.start("glimmer"), /설치되어 있지/);
+
+  const crash = fakeEngine(dir, "studio3d", await freePort(), 'console.error("모델 없음"); process.exit(3);');
+  const failed: EngineStatus[] = [];
+  const c = new LocalEngines(dir, { onFailed: (s) => failed.push(s) }, [crash], 25);
+  await c.start("studio3d");
+  await until(() => failed.length === 1, "종료 감지");
+  assert.match(failed[0].error ?? "", /코드 3/);
+  assert.match(c.readLog("studio3d"), /모델 없음/);
+
+  const squatter = createServer((_q, r) => r.end("다른 서버"));
+  await new Promise<void>((r) => squatter.listen(port, "127.0.0.1", r));
+  const a = new LocalEngines(dir, {}, [def], 25, 3000);
+  try {
+    await assert.rejects(a.start("glimmer"), /다른 프로그램/);
+  } finally {
+    squatter.closeAllConnections();
+    await new Promise<void>((r) => squatter.close(() => r()));
+  }
+
+  await a.start("glimmer");
+  await until(() => a.isOn("glimmer"), "준비");
+  // 다른 데이터 폴더의 허브가 보면 밖에서 켠 것이고, 끄지 않는다
+  const other = new LocalEngines(fs.mkdtempSync(path.join(tmp, "eng3-")), {}, [def], 25);
+  assert.equal((await other.refresh())[0].state, "external");
+  await assert.rejects(other.stop("glimmer"), /터미널/);
+  assert.equal(a.isOn("glimmer"), true);
+  // 같은 데이터 폴더의 새 허브는 이어받아 끌 수 있다
+  const next = new LocalEngines(dir, {}, [def], 25, 3000);
+  assert.equal((await next.refresh())[0].state, "running");
+  assert.equal((await next.stop("glimmer")).state, "stopped");
+  await assert.rejects(fetch(`http://127.0.0.1:${port}/`));
+  await a.stopAll();
+});
+
+test("로컬 엔진: 켜져 있으면 브레인이 Glimmer를 쓰고, 꺼지면 Ollama로 돌아감", async () => {
+  const seen: any[] = [];
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = raw ? JSON.parse(raw) : {};
+    seen.push({ url: req.url, body });
+    const out = req.url === "/api/ps" ? { models: [{ name: "gemma4:26b" }] }
+      : req.url === "/api/tags" ? { models: [{ name: "gemma4:12b" }] }
+      : req.url === "/api/chat" ? { message: { content: "올라마" } }
+      : { choices: [{ message: { content: "글리머" } }] };
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(out));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+  try {
+    let on = true;
+    const brain = new HybridBrain(
+      () => ({ ...defaultBrainConfig(), privacyMode: true, ollamaUrl: base }),
+      () => defaultSecurityConfig(),
+      () => (on ? { url: `${base}/v1`, model: "glimmer_1_5" } : undefined),
+    );
+    const r = await brain.chat([{ role: "user", content: "안녕" }], { maxTokens: 100 });
+    assert.deepEqual([r.text, r.provider, r.local], ["글리머", "glimmer", true]);
+    assert.equal(seen.at(-1).body.reasoning_effort, "low");
+    assert.ok(seen.at(-1).body.max_tokens > 100, "추론 토큰 여유");
+    assert.ok(!seen.some((x) => x.url === "/api/chat"), "Ollama는 부르지 않는다");
+    on = false;
+    assert.equal((await brain.chat([{ role: "user", content: "안녕" }])).provider, "ollama");
+
+    assert.deepEqual(await unloadOllamaModels(base), ["gemma4:26b"]);
+    assert.deepEqual(seen.at(-1), { url: "/api/generate", body: { model: "gemma4:26b", keep_alive: 0 } });
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test("로컬 엔진: 안 쓰면 자동으로 끄고, 요청이 있었으면 유지", async () => {
+  const dir = fs.mkdtempSync(path.join(tmp, "eng4-"));
+  const off: number[] = [];
+  let minutes = 30;
+  const eng = new LocalEngines(dir, { idleMinutes: () => minutes, onIdleOff: (_s, m) => off.push(m) }, [fakeEngine(dir, "glimmer", await freePort())], 25, 3000);
+  const later = (min: number) => Date.now() + min * 60_000;
+  try {
+    await eng.ensure("glimmer");
+    assert.equal(eng.current(), "glimmer");
+    await eng.checkIdle(later(29));
+    assert.equal(eng.isOn("glimmer"), true);
+    fs.appendFileSync(path.join(dir, "engines", "glimmer.log"), 'INFO: "POST /v1/chat/completions HTTP/1.1" 200 OK\n');
+    await eng.checkIdle(later(40));
+    await eng.checkIdle(later(60));
+    assert.equal(eng.isOn("glimmer"), true, "40분에 썼으니 60분엔 켜져 있다");
+    minutes = 0;
+    await eng.checkIdle(later(900));
+    assert.equal(eng.isOn("glimmer"), true, "0이면 끄지 않는다");
+    minutes = 30;
+    await eng.checkIdle(later(71));
+    assert.deepEqual([eng.isOn("glimmer"), off], [false, [30]]);
+  } finally {
+    await eng.stopAll();
+  }
+});
+
+test("이미지 → 3D: 말로 시키기, 에이전트 도구, 프로젝트 밖 이미지는 승인", async () => {
+  assert.deepEqual(parseAssistantText("이거 3D로 만들어줘"), { type: "model3d-create", imagePath: undefined, character: false });
+  assert.deepEqual(parseAssistantText("방금 올린 이미지를 3d 모델로 변환해 줘"), { type: "model3d-create", imagePath: undefined, character: false });
+  assert.deepEqual(parseAssistantText("/Users/h/내 컵.png 3D로 만들어줘"), { type: "model3d-create", imagePath: "/Users/h/내 컵.png", character: false });
+  assert.deepEqual(parseAssistantText("이거 3D 캐릭터로 만들어줘"), { type: "model3d-create", imagePath: undefined, character: true });
+  assert.deepEqual(parseAssistantText("3D 작업 상태"), { type: "model3d-status" });
+  assert.equal(parseAssistantText("3D로 게임 만들어줘"), undefined);
+
+  const { MacMcp } = await import("../src/core/macMcp.js");
+  const mcp = new MacMcp();
+  const created: string[] = [];
+  const asked: string[] = [];
+  let answer = false;
+  const job = { id: "j1", title: "컵", imagePath: "", state: "running", step: "모양 만드는 중", percent: 40, createdAt: 0 };
+  const bound = await mcp.bind(async () => "", {
+    studio3d: { create: (p: string) => { created.push(p); return job; }, list: () => [job] } as any,
+    insideProject: (p) => p.startsWith("/proj/"),
+    approveExternalWrite: async (summary) => { asked.push(summary); return answer; },
+  });
+  const use = async (name: string, args: object) => {
+    const res = await fetch(bound.server.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...Object.fromEntries(bound.server.headers.map((h) => [h.name, h.value])) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+    return ((await res.json()) as any).result;
+  };
+  try {
+    assert.match((await use("model3d_create", { image_path: "/proj/a.png" })).content[0].text, /시작/);
+    assert.equal((await use("model3d_create", { image_path: "/other/b.png" })).isError, true);
+    answer = true;
+    await use("model3d_create", { image_path: "/other/b.png" });
+    assert.deepEqual([created, asked.length], [["/proj/a.png", "/other/b.png"], 2]);
+    assert.match((await use("model3d_status", {})).content[0].text, /40%.*id=j1/);
+  } finally {
+    mcp.close();
+  }
+});
+
+test("로컬 엔진: 말로 켜고 끄기", () => {
+  assert.deepEqual(parseEngineText("글리머 켜줘"), { action: "start", engine: "glimmer" });
+  assert.deepEqual(parseEngineText("Glimmer 1.5 꺼 줘"), { action: "stop", engine: "glimmer" });
+  assert.deepEqual(parseEngineText("3D 스튜디오 시작해줘"), { action: "start", engine: "studio3d" });
+  assert.deepEqual(parseEngineText("3d 스튜디오를 종료해 주세요"), { action: "stop", engine: "studio3d" });
+  assert.deepEqual(parseEngineText("로컬 엔진 상태"), { action: "status" });
+  assert.equal(parseEngineText("글리머 켜는 코드를 짜줘"), undefined);
+  assert.deepEqual(parseAssistantText("3d 모드 켜줘"), { type: "hud-mode", mode: "nexus" }, "기존 화면 전환과 겹치지 않는다");
+  assert.deepEqual(parseAssistantText("글리머 꺼줘"), { type: "engine-switch", action: "stop", engine: "glimmer" });
+});
+
+test("센티넬 보안 모드 전환을 저장하고 새 ACP 요청을 막는다", async () => {
+  const dir = fs.mkdtempSync(path.join(tmp, "sentinel-"));
+  const localHub = new Hub(dir);
+  const modes: boolean[] = [];
+  localHub.on("event", (e: HubEvent) => { if (e.type === "securityMode") modes.push(e.enabled); });
+  try {
+    assert.deepEqual(parseAssistantText("보안 모드 활성화해줘"), { type: "hud-mode", mode: "sentinel" });
+    assert.equal(localHub.cfg.brain.privacyMode, false);
+    for (const enabled of [true, true, false]) {
+      localHub.updateConfig({ ...localHub.cfg, brain: { ...localHub.cfg.brain, privacyMode: enabled } });
+      assert.equal(loadConfig(dir).brain.privacyMode, enabled);
+      if (enabled) {
+        await assert.rejects(localHub.newSession("p"), /보안 모드/);
+        await assert.rejects(localHub.resumeSession("s"), /보안 모드/);
+        await assert.rejects(localHub.ask("s", "질문"), /보안 모드/);
+      }
+    }
+    assert.deepEqual(modes, [true, false]);
+  } finally {
+    localHub.shutdown();
+  }
+});
+
+test("센티넬은 원격 주소·클라우드 모델·리디렉션·비전 폴백을 차단한다", async () => {
+  const requests: string[] = [];
+  let remote = false;
+  const server = createServer((req, res) => {
+    requests.push(req.url!);
+    if (req.url === "/api/tags") {
+      const models = remote ? [{ name: "model:cloud" }, { name: "alias", remote_host: "remote" }] : [{ name: "gemma4:12b" }];
+      res.end(JSON.stringify({ models }));
+    } else if (req.url === "/api/chat") res.writeHead(307, { Location: "/redirect" }).end();
+    else res.writeHead(500).end();
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+  const cfg = { ...defaultBrainConfig(), privacyMode: true, ollamaUrl: base, omnirouteUrl: base + "/cloud" };
+  const brain = new HybridBrain(() => cfg, () => ({ ...defaultSecurityConfig(), visionLocalOnly: false }));
+  try {
+    assert.equal((await brain.health()).omniroute.ok, false);
+    await assert.rejects(brain.analyzeImage("image", "화면", { allowCloudApproval: true }));
+    await assert.rejects(brain.chat([{ role: "user", content: "질문" }]));
+    remote = true;
+    await assert.rejects(brain.chat([]), /설치된 로컬 모델/);
+    cfg.ollamaUrl = "https://example.invalid";
+    await assert.rejects(brain.chat([]), /로컬 모델 주소/);
+    assert.deepEqual(requests, ["/api/tags", "/api/tags", "/api/chat", "/api/tags", "/api/chat", "/api/tags"]);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 });

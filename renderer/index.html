@@ -55,6 +55,7 @@
       <g id="agent-kiro"><path d="M3 20V11a9 9 0 0 1 18 0v9l-4-3-5 3-5-3Z" fill="currentColor"/><path d="M9 10v2m6-2v2" stroke="#171722" stroke-width="2.5"/></g>
       <g id="agent-gemini"><use href="#spark" fill="currentColor"/></g>
       <g id="link"><path d="M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7.1-7.1L11.5 5.3M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7.1 7.1l1.4-1.4"/></g>
+      <g id="hand"><path d="M7 12V5.5a1.5 1.5 0 0 1 3 0V11m0-6.500V3.500a1.500 1.500 0 0 1 3 0V11m0-5.500a1.500 1.500 0 0 1 3 0V12m0-3.500a1.500 1.500 0 0 1 3 0V15a6.500 6.500 0 0 1-6.500 6.500c-3 0-4.500-1.200-6-3.500L4 14.300a1.500 1.500 0 0 1 2.500-1.600L7 13.500"/></g>
       <g id="blocks"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><path d="M17 13v8M13 17h8"/></g>
       <g id="cloud"><path d="M6.5 19h11a4.5 4.5 0 0 0 .9-8.9A6 6 0 0 0 6.8 8.2 4 4 0 0 0 6.5 19Z"/></g>
       <g id="gauge"><path d="M4.5 17.5a8.5 8.5 0 1 1 15 0"/><path d="M12 13l4-4"/><circle cx="12" cy="13" r="1.5" fill="currentColor"/></g>
@@ -92,6 +93,7 @@
         <button data-tab="pilot"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#pilot"/></svg>Pilot · 화면 제어<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
         <button data-tab="memory"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#memory"/></svg>장기 기억<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
         <button data-tab="skills"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#skill"/></svg>스킬 · 자가 학습<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button data-tab="engines"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chip"/></svg>로컬 AI 엔진<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
         <button data-tab="brain"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brain"/></svg>브레인 · 보안<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
         <button data-tab="remote"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#phone"/></svg>원격 · 텔레그램<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
         <button data-tab="assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#timer"/></svg>활동 및 타이머<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
@@ -118,6 +120,7 @@
         <button data-tab="briefing"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brief"/></svg><span>비주얼 브리핑</span></button>
         <h2>개인 비서 · 스튜디오</h2>
         <button data-tab="mcpHub"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#skill"/></svg><span>비서 도구함 · MCP</span><b class="badge" id="dockMcp" hidden></b></button>
+        <button data-tab="engines"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chip"/></svg><span>로컬 AI 엔진</span><b class="badge" id="dockEngines" hidden></b></button>
         <button data-tab="routines"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#timer"/></svg><span>능동 루틴 · 클립보드</span></button>
         <button data-tab="docs"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#audit"/></svg><span>문서 인박스</span><b class="badge" id="dockDocs" hidden></b></button>
         <button data-tab="evolution"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brain"/></svg><span>자가 발전 · 뇌 DB</span><b class="badge" id="dockEvo" hidden></b></button>
@@ -148,9 +151,18 @@
           <div id="hudModeBar" role="group" aria-label="화면 모드">
             <button type="button" data-hud="orb" aria-pressed="true" title="감성 대화 · 클릭 음성 비서 모드"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#orb"/></svg>오브</button>
             <button type="button" data-hud="nexus" aria-pressed="false" title="3D 공중섬 · GitHub 스카이라인 시티"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cube"/></svg>3D 공간</button>
-            <button type="button" data-hud="sentinel" aria-pressed="false" title="전술 관제 · 보안 감시 · Pilot 지휘 콘솔"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mask"/></svg>센티넬</button>
+            <button type="button" data-tab="gestures" id="gestureTab" title="손짓과 고갯짓으로 조작"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#hand"/></svg>제스처</button>
             <button type="button" data-hud="vision" aria-pressed="false" title="웹캠 실시간 비전 분석"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#eye"/></svg>비전</button>
           </div>
+          <button id="securityMode" type="button" title="센티넬 보안 모드 켜기 · 이 Mac의 로컬 모델만 사용 · Esc로 보안 설정 열기">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg>보안 모드
+          </button>
+          <button id="sentinelFocus" type="button" title="로봇 클릭으로 명령 입력 · Esc로 보안 설정 열기">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mask"/></svg>센티넬만 보기
+          </button>
+          <button id="sentinelPrivacyBtn" type="button" title="보안 모드를 끄고 일반 허브로 돌아가기">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg>보안 모드 종료
+          </button>
         </div>
         <section id="scene" aria-label="NEXUS 관제 공간">
           <div class="holo" aria-hidden="true"><canvas id="core"></canvas></div>
@@ -159,6 +171,7 @@
             <span id="orbChipText">오브를 눌러 음성 대화 · ⌘⇧P 펫 모드</span>
           </button>
           <div id="sentinelHud" hidden aria-label="센티넬 전술 관제 HUD">
+            <button id="sentinelNotice" type="button" hidden aria-live="polite"></button>
             <div class="sentinelTopBar">
               <div class="sentinelBrand">
                 <span class="sentinelEmblem"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg></span>
@@ -169,10 +182,7 @@
                 <span id="sentinelStateBadge" class="pill ok" role="status">방어 정상</span>
               </div>
               <div class="sentinelSwitches">
-                <button id="sentinelPrivacyBtn" class="sceneAction" type="button" title="로컬 전용 프라이버시 방벽 토글">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg>
-                  <span id="sentinelPrivacyLabel">하이브리드 방벽</span>
-                </button>
+                <span class="localShield"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg>로컬 전용</span>
                 <button id="sentinelSpeakToggle" class="sceneAction" type="button" aria-pressed="true" title="센티넬 보고 시 자동 한국어 음성 브리핑">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#volume"/></svg>
                   <span>음성 보고 ON</span>
@@ -210,6 +220,17 @@
               <button id="visionClose" type="button">닫기</button>
             </div>
           </div>
+          <section id="tour" class="tourBubble" aria-live="polite" aria-labelledby="tourTitle" hidden>
+            <header><b id="tourWho"></b><span id="tourCount" class="meta"></span></header>
+            <h2 id="tourTitle"></h2>
+            <p id="tourText"></p>
+            <div class="row">
+              <button type="button" id="tourPrev">이전</button>
+              <button type="button" id="tourNext" class="primary">다음</button>
+              <button type="button" id="tourOpen">열어보기</button>
+              <button type="button" id="tourStop">그만</button>
+            </div>
+          </section>
           <nav id="mapLabels" aria-label="3D 구역 바로가기">
             <button type="button" data-room="session"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chat"/></svg>내 작업</button>
             <button type="button" data-room="council"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#council"/></svg>회의실</button>
@@ -296,6 +317,10 @@
         <section class="hudSection">
           <div class="hudHeading"><h2>에이전트</h2><span id="hudAvailable"></span></div>
           <div id="hudAgents"></div>
+        </section>
+        <section class="hudSection">
+          <div class="hudHeading"><h2>로컬 AI 엔진</h2></div>
+          <div id="hudEngines"></div>
         </section>
         <section class="hudSection">
           <div class="hudHeading"><h2>작업 상태</h2></div>
@@ -425,8 +450,42 @@
       </div>
     </form>
   </dialog>
+  <dialog id="imageDropDialog" aria-labelledby="imageDropTitle">
+    <h2 id="imageDropTitle">3D 모델 만들기</h2>
+    <p id="imageDropNames" class="meta"></p>
+    <div class="model3dOptions">
+      <label for="m3dKind">종류</label>
+      <select id="m3dKind"><option value="prop">소품 (움직임 없음)</option><option value="character">캐릭터 (뼈대 + 동작)</option></select>
+      <label for="m3dQuality">품질</label>
+      <select id="m3dQuality"><option value="game">게임용 · 2만 면, 2K 텍스처</option><option value="high">고화질 · 5만 면, 4K 텍스처</option></select>
+      <label for="m3dMove" class="m3dCharacter">동작</label>
+      <select id="m3dMove" class="m3dCharacter"></select>
+    </div>
+    <p id="m3dHint" class="meta"></p>
+    <div class="row end">
+      <button type="button" value="cancel">닫기</button>
+      <button type="button" value="docs" id="m3dDocs">문서함에 저장</button>
+      <button type="button" value="model3d" class="primary">만들기</button>
+    </div>
+  </dialog>
+  <dialog id="model3dDialog" class="model3dDialog" aria-labelledby="model3dTitle">
+    <header class="repo3dHead">
+      <div><h2 id="model3dTitle"></h2><span id="model3dInfo" class="meta"></span></div>
+      <button type="button" id="model3dClose" class="icon" aria-label="닫기"><svg viewBox="0 0 24 24"><use href="#close"/></svg></button>
+    </header>
+    <div id="model3dView" class="model3dView"></div>
+    <div class="row end"><button type="button" id="model3dReveal">Finder에서 보기</button></div>
+  </dialog>
+  <aside id="gesturePreview" class="gesturePreview" aria-label="손·얼굴 제스처 카메라" hidden>
+    <video id="gestureVideo" muted playsinline></video>
+    <div><span id="gestureSeen">준비 중…</span><button type="button" id="gestureOff">카메라 끄기</button></div>
+  </aside>
   <div id="toast" role="status" popover="manual"></div>
   <script src="space.js"></script>
+  <script src="viewer3d.js"></script>
+  <script src="gestures.js"></script>
+  <script src="tour.js"></script>
+  <script src="sentinel.js"></script>
   <script src="core.js"></script>
   <script src="ultron.js"></script>
   <script src="app.js"></script>

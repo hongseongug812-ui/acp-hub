@@ -46,6 +46,17 @@ export function defaultBrainConfig(): BrainConfig {
   };
 }
 
+export interface LocalLlmEndpoint {
+  url: string;
+  model: string;
+}
+
+/** 허브에서 켜고 끄는 Glimmer 1.5 서버 (localEngines.ts) */
+export const GLIMMER_ENDPOINT: LocalLlmEndpoint = { url: "http://127.0.0.1:8000/v1", model: "glimmer_1_5" };
+/** Glimmer는 답하기 전 추론 토큰도 max_tokens에서 쓰므로 그만큼 여유를 준다 */
+const GLIMMER_REASONING_TOKENS = 1024;
+const GLIMMER_TIMEOUT_MS = 120_000;
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
@@ -55,7 +66,7 @@ export interface ChatMessage {
 
 export interface BrainResponse {
   text: string;
-  provider: "ollama" | "omniroute" | "byok";
+  provider: "ollama" | "glimmer" | "omniroute" | "byok";
   model: string;
   local: boolean;
   scrubbedCount: number;
@@ -135,33 +146,49 @@ export function pickBestOllamaModel(installed: string[], preferred: string, kind
   );
 }
 
+function requireLocalUrl(baseUrl: string) {
+  const url = new URL(baseUrl);
+  if (!["http:", "https:"].includes(url.protocol) || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+    throw new Error("보안 모드에서는 이 Mac의 로컬 모델 주소만 사용할 수 있습니다.");
+  }
+}
+
+const cloudModel = /(?:^|[-:/])cloud(?:$|[-:/])/i;
+
 export class HybridBrain {
   private ollamaTagsCache?: { at: number; url: string; models: string[] };
   private omnirouteDownUntil = 0;
+  private glimmerQueue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly getBrainCfg: () => BrainConfig,
     private readonly getSecurityCfg: () => SecurityConfig,
+    /** Glimmer가 켜져 있으면 주소를 돌려준다. 이때 로컬 호출은 Ollama 대신 Glimmer로 간다. */
+    private readonly getGlimmer: () => LocalLlmEndpoint | undefined = () => undefined,
   ) {}
 
   async health(): Promise<BrainHealth> {
     const cfg = this.getBrainCfg();
     const [ollama, omniroute] = await Promise.all([
-      this.checkOllama(cfg.ollamaUrl),
-      this.checkOpenAi(cfg.omnirouteUrl, cfg.omnirouteApiKey),
+      this.checkOllama(cfg.ollamaUrl, cfg.privacyMode),
+      cfg.privacyMode ? { ok: false, error: "보안 모드" } : this.checkOpenAi(cfg.omnirouteUrl, cfg.omnirouteApiKey),
     ]);
     const resolvedChat = pickBestOllamaModel(ollama.models, cfg.ollamaModel, "chat");
     const resolvedVision = pickBestOllamaModel(ollama.models, cfg.ollamaVisionModel || cfg.ollamaModel, "vision");
     const byokConfigured = Boolean(cfg.byokUrl.trim() && cfg.byokModel.trim());
+    const glimmer = this.getGlimmer();
+    const localName = glimmer ? "Glimmer" : "Ollama";
     const activeRoute = cfg.privacyMode
-      ? `로컬 전용 (Ollama: ${resolvedChat})`
+      ? `로컬 전용 (${glimmer ? `Glimmer: ${glimmer.model}` : `Ollama: ${resolvedChat}`})`
       : omniroute.ok
-        ? `OmniRoute (${cfg.omnirouteModel}) → Ollama 폴백`
+        ? `OmniRoute (${cfg.omnirouteModel}) → ${localName} 폴백`
         : byokConfigured
-          ? `BYOK (${cfg.byokModel}) → Ollama 폴백`
-          : ollama.ok
-            ? `로컬 Ollama (${resolvedChat})`
-            : "연결된 직접 브레인 없음 (ACP 에이전트 사용)";
+          ? `BYOK (${cfg.byokModel}) → ${localName} 폴백`
+          : glimmer
+            ? `로컬 Glimmer (${glimmer.model})`
+            : ollama.ok
+              ? `로컬 Ollama (${resolvedChat})`
+              : "연결된 직접 브레인 없음 (ACP 에이전트 사용)";
     return {
       ollama: { ...ollama, url: cfg.ollamaUrl, resolvedChatModel: resolvedChat, resolvedVisionModel: resolvedVision },
       omniroute: { ...omniroute, url: cfg.omnirouteUrl },
@@ -182,16 +209,29 @@ export class HybridBrain {
     return [];
   }
 
-  private async checkOllama(baseUrl: string): Promise<{ ok: boolean; models: string[]; error?: string }> {
+  private async checkOllama(baseUrl: string, localOnly = false): Promise<{ ok: boolean; models: string[]; error?: string }> {
     if (!baseUrl.trim()) return { ok: false, models: [], error: "URL 미설정" };
     try {
-      const res = await fetch(`${baseUrl.replace(/\/$/, "")}/api/tags`, { signal: AbortSignal.timeout(1800) });
+      if (localOnly) requireLocalUrl(baseUrl);
+      const res = await fetch(`${baseUrl.replace(/\/$/, "")}/api/tags`, { redirect: "error", signal: AbortSignal.timeout(1800) });
       if (!res.ok) return { ok: false, models: [], error: `HTTP ${res.status}` };
-      const data = (await res.json()) as { models?: Array<{ name?: string }> };
-      return { ok: true, models: (data.models ?? []).map((m) => m.name ?? "").filter(Boolean) };
+      const data = (await res.json()) as { models?: Array<{ name?: string; remote_model?: string; remote_host?: string }> };
+      const models = (data.models ?? []).filter(m => !localOnly || (!m.remote_host && !m.remote_model && !cloudModel.test(m.name ?? "")));
+      return { ok: true, models: models.map((m) => m.name ?? "").filter(Boolean) };
     } catch (e) {
       return { ok: false, models: [], error: (e as Error).message };
     }
+  }
+
+  private async resolveOllama(cfg: BrainConfig, kind: "chat" | "vision", localOnly: boolean) {
+    const preferred = kind === "chat" ? cfg.ollamaModel : cfg.ollamaVisionModel || cfg.ollamaModel;
+    if (!localOnly) return pickBestOllamaModel(await this.getInstalledOllamaModels(cfg.ollamaUrl), preferred, kind);
+    // 보안 모드에서는 일반 모드의 캐시나 확인되지 않은 기본 모델을 사용하지 않는다.
+    const check = await this.checkOllama(cfg.ollamaUrl, true);
+    if (!check.ok) throw new Error(`로컬 Ollama 연결 실패 · ${check.error}`);
+    const model = pickBestOllamaModel(check.models, preferred, kind);
+    if (!check.models.includes(model)) throw new Error("설치된 로컬 모델을 확인해 주세요.");
+    return model;
   }
 
   private async checkOpenAi(baseUrl: string, apiKey: string): Promise<{ ok: boolean; error?: string }> {
@@ -241,8 +281,10 @@ export class HybridBrain {
     }
     if (useLocalOnly || cfg.offlineFallback || attempts.length === 0) {
       attempts.push(async () => {
-        const installed = await this.getInstalledOllamaModels(cfg.ollamaUrl);
-        const model = pickBestOllamaModel(installed, cfg.ollamaModel, "chat");
+        // 둘을 같이 올리면 메모리가 넘치므로 Glimmer가 켜져 있을 땐 Ollama로 넘기지 않는다
+        const glimmer = this.getGlimmer();
+        if (glimmer) return this.callGlimmer(glimmer, messages, sec, start, opts);
+        const model = await this.resolveOllama(cfg, "chat", Boolean(useLocalOnly || this.getBrainCfg().privacyMode));
         return this.callOllama(cfg.ollamaUrl, model, messages, start, opts);
       });
     }
@@ -255,7 +297,7 @@ export class HybridBrain {
         errors.push((e as Error).message);
       }
     }
-    throw new Error(`하이브리드 브레인 응답 실패: ${errors.join(" / ")}`);
+    throw new Error(`${useLocalOnly ? "로컬 모델" : "하이브리드 브레인"} 응답 실패: ${errors.join(" / ")}`);
   }
 
   /**
@@ -280,11 +322,11 @@ export class HybridBrain {
     ];
 
     // 1) 로컬 Ollama 비전 우선 시도 (설치된 멀티모달 모델 자동 선택: gemma4 / qwen-vl / llava 등)
-    const installed = await this.getInstalledOllamaModels(cfg.ollamaUrl);
-    const visionModel = pickBestOllamaModel(installed, cfg.ollamaVisionModel || cfg.ollamaModel, "vision");
+    const visionModel = await this.resolveOllama(cfg, "vision", cfg.privacyMode);
     try {
       return await this.callOllama(cfg.ollamaUrl, visionModel, msg, start, opts);
     } catch (localErr) {
+      if (cfg.privacyMode || this.getBrainCfg().privacyMode) throw localErr;
       // 2) 클라우드 폴백은 Vision Privacy Guard 확인
       const guard = checkVisionPrivacy(sec, false, opts.allowCloudApproval);
       if (!guard.allowed) {
@@ -322,6 +364,7 @@ export class HybridBrain {
     // gemma4 등 thinking 모델은 기본 think:true로 30~60초를 소모하므로 think:false로 2~4초 빠른 응답 유도
     const sendReq = (body: Record<string, unknown>) =>
       fetch(url, {
+        redirect: "error",
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -339,8 +382,33 @@ export class HybridBrain {
     return { text, provider: "ollama", model, local: true, scrubbedCount: 0, latencyMs: Date.now() - start };
   }
 
+  /** 서버 동시 처리 수가 작아 허브 안의 요청은 순서대로 보낸다 */
+  private callGlimmer(
+    endpoint: LocalLlmEndpoint,
+    messages: ChatMessage[],
+    sec: SecurityConfig,
+    start: number,
+    opts: { timeoutMs?: number; maxTokens?: number },
+  ): Promise<BrainResponse> {
+    const run = () =>
+      this.callOpenAiCompat(
+        "glimmer",
+        endpoint.url,
+        endpoint.model,
+        "",
+        messages,
+        { ...sec, dataScrubbing: false }, // 이 Mac 안에서만 처리되므로 Ollama와 같이 원문을 쓴다
+        start,
+        { timeoutMs: Math.max(opts.timeoutMs ?? 0, GLIMMER_TIMEOUT_MS), maxTokens: (opts.maxTokens ?? 550) + GLIMMER_REASONING_TOKENS },
+        { reasoning_effort: "low" },
+      );
+    const result = this.glimmerQueue.then(run, run);
+    this.glimmerQueue = result.catch(() => undefined);
+    return result;
+  }
+
   private async callOpenAiCompat(
-    provider: "omniroute" | "byok",
+    provider: "omniroute" | "byok" | "glimmer",
     baseUrl: string,
     model: string,
     apiKey: string,
@@ -348,9 +416,12 @@ export class HybridBrain {
     sec: SecurityConfig,
     start: number,
     opts: { timeoutMs?: number; maxTokens?: number },
+    extraBody: Record<string, unknown> = {},
   ): Promise<BrainResponse> {
+    if (provider === "glimmer") requireLocalUrl(baseUrl);
+    else if (this.getBrainCfg().privacyMode) throw new Error("보안 모드에서 클라우드 모델은 차단됩니다.");
     const endpoint = `${baseUrl.replace(/\/$/, "")}/chat/completions`;
-    const ssrf = checkSsrfUrl(endpoint, sec.ssrfAllowlist, { allowLoopback: provider === "omniroute" });
+    const ssrf = checkSsrfUrl(endpoint, sec.ssrfAllowlist, { allowLoopback: provider !== "byok" });
     if (!ssrf.allowed) throw new Error(`SSRF 차단(${provider}): ${ssrf.reason}`);
 
     let scrubbedCount = 0;
@@ -377,9 +448,10 @@ export class HybridBrain {
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
     const res = await fetch(endpoint, {
+      redirect: "error",
       method: "POST",
       headers,
-      body: JSON.stringify({ model, messages: prepared, max_tokens: opts.maxTokens ?? 1200 }),
+      body: JSON.stringify({ model, messages: prepared, max_tokens: opts.maxTokens ?? 1200, ...extraBody }),
       signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
     });
     if (!res.ok) throw new Error(`${provider} 오류 (HTTP ${res.status})`);

@@ -129,6 +129,7 @@ function renderHud() {
     $("hudProactiveState").className = on ? "ok" : "";
   }
   renderProactiveBanner(state.proactiveStatus?.activeSuggestion || null);
+  renderHudEngines();
   if ($("hudGoogleState")) {
     const gs = state.googleStatus;
     $("hudGoogleState").textContent = gs?.connected ? "연결됨" : gs?.hasCredentials ? "로그인 필요" : "설정";
@@ -171,7 +172,7 @@ function renderHud() {
   }
   if ($("privacyReadout")) {
     $("privacyReadout").hidden = !state.config.brain?.privacyMode;
-    $("privacyReadout").textContent = "프라이버시(로컬 전용)";
+    $("privacyReadout").textContent = "보안 모드 · 로컬 전용";
   }
   const online = ids.filter((id) => health.get(id)?.installed).length;
   $("hudAvailable").textContent = `${online}/${ids.length} 사용 가능`;
@@ -186,6 +187,167 @@ function renderHud() {
     councilPhase: council ? PHASE[council.phase] || council.phase : "",
     activity: council ? council.goal.slice(0, 40) : busyIds.size ? `${busyIds.size}명 작업 중` : state.activity?.appName ? `최근 앱 · ${state.activity.appName}` : "",
   });
+}
+
+// ───────── 로컬 AI 엔진 스위치 (Glimmer · 3D 스튜디오) ─────────
+const ENGINE_LABEL = { missing: "설치 안 됨", stopped: "꺼짐", starting: "켜는 중…", running: "켜짐", external: "터미널에서 켜짐", stopping: "끄는 중…", error: "오류" };
+const engineIsOn = (x) => ["starting", "running", "external"].includes(x.state);
+
+async function toggleEngine(id) {
+  const target = (state?.engines || []).find((x) => x.id === id);
+  if (!target) return;
+  if (engineIsOn(target)) {
+    if (id === "studio3d" && target.state === "running" && !confirm("3D 스튜디오를 끌까요? 만들고 있는 모델이 있으면 취소됩니다.")) return;
+    await call("engineStop", id);
+    return;
+  }
+  const other = state.engines.find((x) => x.id !== id && ["starting", "running"].includes(x.state));
+  if (other) {
+    const warn = other.id === "studio3d" ? " 만들고 있는 모델이 있으면 취소됩니다." : "";
+    if (!confirm(`메모리 때문에 하나만 켤 수 있어요. ${other.name}을(를) 끄고 ${target.name}을(를) 켤까요?${warn}`)) return;
+  }
+  await call("engineStart", id, Boolean(other));
+}
+
+function engineSwitch(x) {
+  const btn = el("button", "engineSwitch");
+  btn.type = "button";
+  btn.setAttribute("role", "switch");
+  btn.setAttribute("aria-checked", String(engineIsOn(x)));
+  btn.setAttribute("aria-label", `${x.name} 켜기/끄기`);
+  btn.title = x.state === "external" ? "터미널에서 켠 엔진은 그 창에서 Ctrl+C로 꺼 주세요" : `${x.name} ${engineIsOn(x) ? "끄기" : "켜기"}`;
+  btn.disabled = ["missing", "stopping", "external"].includes(x.state);
+  btn.append(el("i"));
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try { await toggleEngine(x.id); } catch { /* call()이 오류를 표시함 */ } finally { btn.disabled = false; }
+  };
+  return btn;
+}
+
+// ───────── 이미지 → 3D 모델 ─────────
+const MODEL3D_LABEL = { queued: "대기", starting: "준비 중", running: "만드는 중", done: "완성", error: "실패", cancelled: "취소됨" };
+const model3dLive = (j) => ["queued", "starting", "running"].includes(j.state);
+
+let closeViewer = null;
+async function openModel3d(job) {
+  const dialog = $("model3dDialog");
+  $("model3dTitle").textContent = job.title;
+  $("model3dInfo").textContent = "불러오는 중…";
+  $("model3dReveal").onclick = () => call("model3dReveal", job.id);
+  dialog.showModal();
+  try {
+    const view = await window.show3d($("model3dView"), await call("model3dRead", job.id));
+    if (!dialog.open || $("model3dTitle").textContent !== job.title) return view.dispose();
+    closeViewer?.();
+    closeViewer = view.dispose;
+    $("model3dInfo").textContent = `삼각형 ${view.triangles.toLocaleString("ko-KR")}개 · 드래그로 회전, 휠로 확대`;
+  } catch (e) {
+    $("model3dInfo").textContent = `미리보기를 열 수 없습니다: ${e.message || e}`;
+  }
+}
+$("model3dDialog").addEventListener("close", () => { closeViewer?.(); closeViewer = null; });
+$("model3dClose").onclick = () => $("model3dDialog").close();
+
+/** 진행률이 바뀔 때마다 이 목록만 다시 그린다 */
+function renderModels3d() {
+  const box = $("model3dList");
+  if (!box) return;
+  const jobs = state?.models3d || [];
+  if (!jobs.length) return box.replaceChildren(el("p", "meta", "아직 만든 모델이 없습니다. 이미지를 창에 끌어다 놓거나 위에서 골라 보세요."));
+  box.replaceChildren(...jobs.slice(0, 20).map((j) => {
+    const row = el("div", "model3dRow");
+    const text = el("div", "model3dText");
+    text.append(el("strong", "", j.title), el("span", j.state === "error" ? "meta warn" : "meta", j.error || j.step || j.note || `${j.kind === "character" ? `캐릭터 · ${state.model3dSetup.moves[j.move] || ""}` : "소품"}${j.quality === "high" ? " · 고화질" : ""} · ${fmt(new Date(j.createdAt).toISOString())}`));
+    const tone = j.state === "done" ? "ok" : j.state === "error" ? "danger" : model3dLive(j) ? "warn" : "";
+    row.append(text);
+    if (model3dLive(j) && j.state !== "queued") {
+      const bar = el("progress", "model3dBar");
+      bar.max = 100;
+      if (j.percent !== undefined) bar.value = j.percent;
+      bar.setAttribute("aria-label", `${j.title} 진행률`);
+      row.append(bar);
+    }
+    row.append(el("span", `pill ${tone}`, `${MODEL3D_LABEL[j.state]}${j.percent === undefined ? "" : ` ${j.percent}%`}`));
+    const add = (label, cls, run) => {
+      const b = el("button", cls, label);
+      b.type = "button";
+      b.onclick = run;
+      row.append(b);
+    };
+    if (j.state === "done") {
+      add("미리보기", "primary", () => openModel3d(j));
+      if (j.rigged) {
+        const sel = el("select", "model3dMove");
+        sel.setAttribute("aria-label", `${j.title}에 동작 추가`);
+        sel.append(new Option("동작 추가…", ""), ...Object.entries(state.model3dSetup.moves).filter(([id]) => id !== j.move).map(([id, name]) => new Option(name, id)));
+        sel.onchange = () => { if (sel.value) void call("model3dAddMove", j.id, sel.value).catch(() => undefined); };
+        row.append(sel);
+      }
+      add("Finder에서 보기", "", () => call("model3dReveal", j.id));
+    } else if (model3dLive(j)) add("취소", "danger", () => call("model3dCancel", j.id));
+    return row;
+  }));
+}
+
+/** 3D 옵션을 고르고 시작한다. 문서함을 고르면 "docs", 닫으면 "cancel"을 돌려준다. */
+async function askModel3d(paths, withDocs) {
+  const dialog = $("imageDropDialog");
+  const setup = state.model3dSetup;
+  setup.rigInstalled = await call("model3dRigReady");
+  $("imageDropNames").textContent = paths.map((p) => p.split("/").pop()).join(", ");
+  $("m3dDocs").hidden = !withDocs;
+  $("m3dMove").replaceChildren(...Object.entries(setup.moves).map(([id, name]) => new Option(name, id)));
+  const sync = () => {
+    const character = $("m3dKind").value === "character";
+    for (const n of dialog.querySelectorAll(".m3dCharacter")) n.hidden = !character;
+    dialog.querySelector('button[value="model3d"]').disabled = character && !setup.rigInstalled;
+    $("m3dHint").textContent = !character
+      ? "배경이 단순하고 물체 하나만 크게 나온 이미지가 좋아요."
+      : setup.rigInstalled
+        ? "사람형만 됩니다. 정면을 보고 팔을 몸에서 조금 뗀 전신 이미지가 좋아요."
+        : `자동 리깅을 먼저 설치해야 합니다. 터미널에서 실행하세요: ${setup.rigCommand}`;
+  };
+  $("m3dKind").onchange = sync;
+  sync();
+  const choice = await new Promise((resolve) => {
+    let picked = "cancel";
+    for (const b of dialog.querySelectorAll("button")) b.onclick = () => { picked = b.value; dialog.close(); };
+    dialog.addEventListener("close", () => resolve(picked), { once: true });
+    dialog.showModal();
+  });
+  if (choice === "model3d") {
+    await call("model3dCreate", paths, { kind: $("m3dKind").value, quality: $("m3dQuality").value, move: $("m3dMove").value });
+    if (tab !== "engines") showPanel("engines");
+  }
+  return choice;
+}
+
+async function pickModel3d() {
+  const paths = await call("model3dPick");
+  if (paths.length) await askModel3d(paths, false);
+}
+
+function renderHudEngines() {
+  const making = (state?.models3d || []).find((j) => ["starting", "running"].includes(j.state));
+  const engines = state?.engines || [];
+  const focused = document.activeElement?.closest?.("#hudEngines .engineRow")?.dataset.engine;
+  $("hudEngines")?.replaceChildren(...engines.map((x) => {
+    const row = el("div", `engineRow ${x.state}`);
+    row.dataset.engine = x.id;
+    const name = el("button", "engineName", x.name);
+    name.type = "button";
+    name.onclick = () => showPanel("engines");
+    const label = x.id === "studio3d" && making && x.state === "running" ? `만드는 중${making.percent === undefined ? "" : ` ${making.percent}%`}` : ENGINE_LABEL[x.state] || x.state;
+    row.append(name, el("em", "", label), engineSwitch(x));
+    return row;
+  }));
+  if (focused) $("hudEngines").querySelector(`[data-engine="${focused}"] .engineSwitch`)?.focus();
+  const on = engines.find(engineIsOn);
+  if ($("dockEngines")) {
+    $("dockEngines").hidden = !on;
+    $("dockEngines").textContent = on ? "ON" : "";
+  }
 }
 
 function paletteCommands() {
@@ -217,10 +379,14 @@ function paletteCommands() {
     { label: "Pilot Mode · 화면 분석", hint: "Ultron", run: () => showPanel("pilot") },
     { label: "장기 기억 관리", hint: "Ultron", run: () => showPanel("memory") },
     { label: "스킬(SKILL.md) · 자가 학습", hint: "Ultron", run: () => showPanel("skills") },
+    { label: "기능 소개 (에이전트들이 직접 설명)", hint: "소개", run: () => window.tour.start() },
+    { label: "손·얼굴 제스처", hint: "카메라", run: () => showPanel("gestures") },
+    { label: "로컬 AI 엔진 (Glimmer · 3D 스튜디오)", hint: "엔진", run: () => showPanel("engines") },
+    ...(state?.engines || []).filter((x) => !["missing", "external", "stopping"].includes(x.state)).map((x) => ({ label: `${x.name} ${engineIsOn(x) ? "끄기" : "켜기"}`, hint: "엔진", run: () => void toggleEngine(x.id).catch(() => undefined) })),
     { label: "하이브리드 브레인 · 보안 가드", hint: "Ultron", run: () => showPanel("brain") },
     { label: "원격 폰 페어링 · 텔레그램", hint: "Ultron", run: () => showPanel("remote") },
     { label: "HUD: Neural Orb 모드", hint: "HUD", run: () => window.ultronUi?.setHudMode("orb") },
-    { label: "HUD: Humanoid Sentinel 모드", hint: "HUD", run: () => window.ultronUi?.setHudMode("sentinel") },
+    { label: "센티넬 보안 모드 · 로컬 전용", hint: "HUD", run: () => window.ultronUi?.setHudMode("sentinel") },
     { label: "HUD: Vision 웹캠 모드", hint: "HUD", run: () => window.ultronUi?.setHudMode("vision") },
     { label: "HUD: NEXUS 3D 모드", hint: "HUD", run: () => window.ultronUi?.setHudMode("nexus") },
     { label: "설정 열기", hint: "설정", run: () => showPanel("settings") },
@@ -707,9 +873,14 @@ $("newRepo3dDialog")?.addEventListener("close", async () => {
 addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
   if (space.exploring && e.key === "Escape") { e.preventDefault(); setExplore(false); return; }
+  if (document.querySelector("dialog[open]")) return;
+  if (e.key === "Escape" && !tab && document.body.classList.contains("sentinel-solo") && $("scene").clientHeight) {
+    e.preventDefault();
+    window.ultronUi.setSentinelSolo(false);
+    return;
+  }
   const t = e.target;
   if (t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
-  if (document.querySelector("dialog[open]")) return;
   // 메인 홈 화면에서 Esc 누르면 플로팅 오브 펫으로 부드럽게 축소 전환 (패널 열려 있으면 패널 닫기)
   if (e.key === "Escape" && state?.pilot?.status !== "running") {
     if (tab) { e.preventDefault(); closePanel(); return; }
@@ -785,6 +956,7 @@ function diffPre(text) {
 let tab = null;
 let starting = false;
 let checkingAssistant = false;
+let hubDraft = "";
 let lastTypingPulse = 0;
 const sending = new Set();
 function tick() {
@@ -1055,7 +1227,7 @@ function renderHeader() {
     : running ? "에이전트가 작업 중…"
     : s && !active ? "세션을 이어서 열어주세요"
     : window.ultronUi?.hudMode === "sentinel"
-      ? "전술 지령 입력 — 일반 작업 · ‘pilot: 목표’ 자율 화면 제어 (Enter 즉시 실행)"
+      ? "로컬 전용 · 무엇을 할까요?"
       : "메시지나 작업 요청을 입력하세요 (Enter 전송 · Shift+Enter 줄바꿈)";
   $("input").disabled = starting || (Boolean(running) && !waitingApproval);
   syncCouncilToggle();
@@ -1213,6 +1385,12 @@ async function send() {
     toast("프롬프트에 작업 목표를 입력하세요.", "warn");
     return;
   }
+  if (window.tour.active && /^(그만|멈춰|됐어|스톱|stop)[.!~]*$/i.test(text)) {
+    $("input").value = "";
+    syncSend();
+    window.tour.stop();
+    return;
+  }
   // 0) "pilot: 목표" / "파일럿: 목표" → 즉시 Pilot Mode 자율 화면 제어
   const pilotMatch = text.match(/^(?:pilot|파일럿)\s*[:：]\s*(.+)$/i);
   if (pilotMatch) {
@@ -1227,6 +1405,24 @@ async function send() {
       window.ultronUi?.onSentinelLog?.("PILOT", `완료 (${res?.status || "done"} · ${steps}단계)${res?.summary ? ` — ${res.summary}` : ""}`, res?.status === "error" ? "danger" : "ok");
       if (res?.summary) showAssistantReply(`[Pilot · ${res.status}]\n${res.summary}`);
     } catch { /* call에서 토스트 */ }
+    return;
+  }
+  // 센티넬 요청은 회의·ACP 자동 분기 전에 로컬 경로로 보낸다.
+  if (state.config.brain?.privacyMode) {
+    checkingAssistant = true;
+    syncSend();
+    window.setCoreMode("thinking");
+    try {
+      const reply = await call("sentinelText", text, selectedProject()?.id);
+      if (!state.config.brain?.privacyMode) return;
+      if ($("input").value.trim() === text) $("input").value = "";
+      showAssistantReply(reply);
+    } catch { /* 로컬 모델 오류는 call에서 표시하고 입력을 유지한다. */ }
+    finally {
+      checkingAssistant = false;
+      syncSend();
+      updateCore();
+    }
     return;
   }
   // 1) "클로드 포지로 가서 …" 같은 지휘 명령
@@ -1355,6 +1551,8 @@ const titles = {
   links: "링크 자료함 (스레드 · 인스타 · 웹)", builder: "프로젝트 분석 · 에이전트 분담 개발",
   mcpHub: "개인 비서 도구함 · GitHub MCP · Apple 앱",
   routines: "Heartbeat 능동 루틴 · 스마트 클립보드",
+  engines: "로컬 AI 엔진",
+  gestures: "손·얼굴 제스처",
   docs: "문서 인박스 (PDF · PPTX · Word · Excel · 이미지)",
   google: "구글 5종 통합 연동", quotas: "구독 에이전트별 남은 사용량",
   news: "AI · 개발 뉴스 브레인 (자동 수집 · 뇌 학습)",
@@ -1793,7 +1991,7 @@ async function renderPanel() {
     const form = el("div", "macControls");
     form.append(actionLabel, action, targetLabel, target, request);
     panel.replaceChildren(form);
-  } else if (["mcpHub", "routines", "docs", "briefing", "news", "evolution", "github", "links", "builder", "google", "quotas", "voice", "pilot", "memory", "skills", "brain", "remote"].includes(tab) && window.ultronUi) {
+  } else if (["mcpHub", "engines", "gestures", "routines", "docs", "briefing", "news", "evolution", "github", "links", "builder", "google", "quotas", "voice", "pilot", "memory", "skills", "brain", "remote"].includes(tab) && window.ultronUi) {
     const launchAgentPrompt = (promptText, useCouncil = false) => {
       closePanel();
       councilMode = Boolean(useCouncil);
@@ -1802,10 +2000,11 @@ async function renderPanel() {
       syncSend();
       void send();
     };
-    await window.ultronUi.renderPanel(tab, panel, { state, selectedProject, call, toast, refresh, el, fmt, showAssistantReply, showPanel, launchAgentPrompt });
+    await window.ultronUi.renderPanel(tab, panel, { state, selectedProject, call, toast, refresh, el, fmt, showAssistantReply, showPanel, launchAgentPrompt, engineSwitch, ENGINE_LABEL, renderModels3d, pickModel3d, toggleGestures });
   } else if (tab === "archive") {
     const items = [
       ["mcpHub", "skill", "비서 도구함 · MCP"],
+      ["engines", "chip", "로컬 AI 엔진"],
       ["routines", "timer", "능동 루틴 · 클립보드"],
       ["docs", "audit", "문서 인박스"],
       ["briefing", "brief", "비주얼 브리핑"],
@@ -1977,7 +2176,14 @@ $("projectDialog").addEventListener("close", async () => {
 
 // ───────── 이벤트 ─────────
 api.onEvent((e) => {
-  if (e.type === "activity" && state) {
+  if (e.type === "securityMode") {
+    if (!state) return void refresh();
+    if (e.enabled) window.tour.stop();
+    state.config.brain.privacyMode = e.enabled;
+    updateCore();
+  } else if (e.type === "sentinelFlight") {
+    document.body.classList.toggle("sentinel-away", e.active);
+  } else if (e.type === "activity" && state) {
     const previous = state.activity;
     state.activity = e.activity;
     renderActivity();
@@ -2072,6 +2278,8 @@ api.onEvent((e) => {
     updateCore();
   } else if (e.type === "hudMode") {
     window.ultronUi?.setHudMode(e.mode);
+  } else if (e.type === "tour" && state) {
+    window.tour.start();
   } else if (e.type === "openTab") {
     showPanel(e.tab);
   } else if (e.type === "forwardPrompt") {
@@ -2111,6 +2319,14 @@ api.onEvent((e) => {
       window.pulseCore?.(0.7);
       window.ultronUi?.onSentinelLog?.("CLIPBOARD", `${e.suggestion.title} — ${e.suggestion.preview}`, "ok");
     }
+  } else if (e.type === "engines" && state) {
+    state.engines = e.engines;
+    renderHudEngines();
+    if (tab === "engines") renderPanel();
+  } else if (e.type === "models3d" && state) {
+    state.models3d = e.jobs;
+    renderModels3d();
+    renderHudEngines();
   } else if (e.type === "routines" && state) {
     state.routines = e.routines;
     if (state.proactiveStatus) {
@@ -2193,6 +2409,12 @@ window.addEventListener("drop", async (e) => {
   const files = Array.from(e.dataTransfer?.files || []);
   const paths = files.map((f) => api.getPathForFile?.(f) || "").filter(Boolean);
   if (!paths.length) return;
+  const images = paths.filter((p) => /\.(png|jpe?g|webp)$/i.test(p));
+  if (images.length === paths.length && (state?.engines || []).some((x) => x.id === "studio3d" && x.state !== "missing")) {
+    await call("imagesDropped", images);
+    const choice = await askModel3d(images, true).catch(() => "cancel"); // 오류는 call에서 토스트
+    if (choice !== "docs") return;
+  }
   toast(`문서 ${paths.length}건 분석·요약 중…`);
   try {
     const res = await call("docIngestFiles", paths);
@@ -2205,11 +2427,73 @@ window.addEventListener("drop", async (e) => {
   } catch { /* call에서 토스트 */ }
 });
 
+window.tour.init({
+  state: () => state,
+  home,
+  closePanel,
+  showPanel,
+  speak: (text) => call("voiceSpeak", text).catch(() => undefined),
+  stopSpeaking: () => window.ultronUi?.stopSpeaking(),
+});
+
+// ───────── 손·얼굴 제스처 ─────────
+async function toggleGestures() {
+  if (window.gestures.on) return window.gestures.stop();
+  try {
+    if (!(await call("gestureReady"))) await call("gestureDownload");
+    await window.gestures.start();
+  } catch (e) {
+    const denied = e?.name === "NotAllowedError";
+    toast(denied ? "카메라 권한이 없습니다. 시스템 설정 → 개인정보 보호 및 보안 → 카메라에서 허용해 주세요." : `제스처를 켤 수 없습니다: ${e?.message || e}`, "warn");
+  }
+}
+
+window.gestures.init({
+  onState: (on) => {
+    $("gestureTab").classList.toggle("live", on);
+    $("gestureSeen").textContent = "손이나 얼굴을 보여주세요";
+    if (tab === "gestures") renderPanel();
+  },
+  onSeen: (label) => { $("gestureSeen").textContent = label || "손이나 얼굴을 보여주세요"; },
+  onPalm: () => {
+    window.tour.stop();
+    void window.ultronUi.stopSpeaking();
+  },
+  onVictory: () => void window.ultronUi.toggleVoiceListening(),
+  onThumbsUp: () => (window.tour.active ? window.tour.next() : window.tour.start()),
+  onNod: () => window.tour.next(),
+  onShake: () => window.tour.stop(),
+  onReturn: (ms) => {
+    if (ms < 60_000) return;
+    const waiting = state?.approvals.length;
+    toast(waiting ? `다시 오셨네요. 승인을 기다리는 일이 ${waiting}건 있어요.` : "다시 오셨네요.");
+    window.pulseCore(.8);
+  },
+  onDrag: (dx, dy, x, y) => {
+    const under = document.elementFromPoint(x, y);
+    if (under?.closest("#scene") && window.ultronUi.hudMode === "nexus") return space.orbitBy(-dx * .006, dy * .004);
+    for (let n = under; n; n = n.parentElement) {
+      if (n.scrollHeight > n.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(n).overflowY)) return n.scrollBy(0, -dy * 1.6);
+    }
+  },
+  onZoom: (factor) => { if (!tab && window.ultronUi.hudMode === "nexus") space.zoomBy(factor); },
+  onClick: () => window.pulseCore(.4),
+  onBlocked: () => toast("이 버튼은 손짓으로 누를 수 없어요. 직접 눌러 주세요.", "warn"),
+  onFace: (x, y) => space.setLook?.(x * -.16, y * .07),
+});
+$("gestureOff").onclick = () => window.gestures.stop();
+
 window.ultronUi?.init({
   call,
   toast,
   refresh,
   showPanel,
+  securityHome: (enabled) => {
+    if (enabled) hubDraft = currentSession || currentCouncil ? "" : $("input").value;
+    enterStation("core");
+    $("input").value = enabled ? "" : hubDraft;
+    syncSend();
+  },
   syncPlaceholder: () => { if (state) renderHeader(); },
   emergencyStop: async () => {
     const actions = [];

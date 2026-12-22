@@ -4,6 +4,9 @@ dist/
 dist-test/
 release/
 renderer/space.js
+renderer/viewer3d.js
+renderer/gestures.js
+renderer/vendor/
 
 # Logs & OS files
 *.log

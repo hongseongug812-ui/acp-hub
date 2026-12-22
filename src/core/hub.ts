@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { RequestError } from "@agentclientprotocol/sdk";
@@ -7,7 +8,7 @@ import type * as acp from "@agentclientprotocol/sdk";
 import { AgentProcess } from "./agentProcess.js";
 import { AppleNativeBridge } from "./apple.js";
 import { ApprovalQueue, type ApprovalResult } from "./approvals.js";
-import { analyzeComplexity, HybridBrain } from "./brain.js";
+import { analyzeComplexity, GLIMMER_ENDPOINT, HybridBrain } from "./brain.js";
 import { ProjectBuilder } from "./builder.js";
 import { createCheckpoint, isGitRepo, restoreCheckpoint } from "./checkpoint.js";
 import { lineDiff } from "./diff.js";
@@ -20,6 +21,7 @@ import { GoogleWorkspace } from "./google.js";
 import { CostTracker, LoopGuard } from "./guards.js";
 import { KnowledgeFlywheel } from "./knowledge.js";
 import { LinkVault } from "./links.js";
+import { LocalEngines, unloadOllamaModels, type EngineId, type EngineStatus } from "./localEngines.js";
 import { buildPresetMcpServers, listMcpPresetStatuses } from "./mcpCatalog.js";
 import { compactTranscript, MemoryStore } from "./memory.js";
 import { NewsRadar } from "./news.js";
@@ -32,6 +34,7 @@ import { PhoneLink } from "./remote.js";
 import { detectPromptInjection, scrubSensitiveData, wrapUntrustedData } from "./security.js";
 import { LearningLoop, SkillManager } from "./skills.js";
 import { localDay, maskSecrets, Store } from "./store.js";
+import { checkModelImage, Studio3dJobs } from "./studio3d.js";
 import { macRequest, parseMacText, type MacControl, type MacRequest } from "./mac.js";
 import { MacMcp } from "./macMcp.js";
 import { TerminalManager } from "./terminals.js";
@@ -101,6 +104,8 @@ export class Hub extends EventEmitter {
   readonly apple: AppleNativeBridge;
   readonly docs: DocInbox;
   readonly proactive: ProactiveEngine;
+  readonly engines: LocalEngines;
+  readonly studio3d: Studio3dJobs;
   private routineExecutor?: (routine: HeartbeatRoutine) => Promise<string>;
   private policy: PolicyEngine;
   private terminals = new TerminalManager();
@@ -117,7 +122,34 @@ export class Hub extends EventEmitter {
     this.cfg = loadConfig(dataDir);
     this.store = new Store(dataDir);
     this.memory = new MemoryStore(dataDir);
-    this.brain = new HybridBrain(() => this.cfg.brain, () => this.cfg.security);
+    this.engines = new LocalEngines(dataDir, {
+      onChange: (engines) => this.emitEvent({ type: "engines", engines }),
+      idleMinutes: () => this.cfg.engines.glimmerIdleMinutes,
+      onIdleOff: (engine, minutes) => this.emitEvent({ type: "notice", level: "info", text: `${engine.name}을(를) ${minutes}분 동안 쓰지 않아 껐습니다.` }),
+      onReady: (engine) => this.emitEvent({ type: "notice", level: "info", text: `${engine.name} 준비 완료` }),
+      onFailed: (engine) => this.emitEvent({ type: "notice", level: "warn", text: `${engine.name}: ${engine.error ?? "실행 실패"}` }),
+      beforeStart: async () => {
+        const unloaded = await unloadOllamaModels(this.cfg.brain.ollamaUrl);
+        if (unloaded.length) this.emitEvent({ type: "notice", level: "info", text: `메모리 확보: Ollama ${unloaded.join(", ")} 내림` });
+      },
+    });
+    this.studio3d = new Studio3dJobs({
+      dataDir,
+      outputDir: path.join(os.homedir(), "image-to-3dlab", "output"),
+      saveDir: () => this.cfg.engines.model3dDir || path.join(os.homedir(), "ACP-Lab", "3d-models"),
+      engines: {
+        current: () => this.engines.current(),
+        ensure: (id) => this.engines.ensure(id),
+        stop: async (id) => { await this.engines.stop(id); },
+      },
+      onChange: (jobs) => this.emitEvent({ type: "models3d", jobs }),
+      onFinished: (job) => this.emitEvent({ type: "model3dFinished", job }),
+    });
+    this.brain = new HybridBrain(
+      () => this.cfg.brain,
+      () => this.cfg.security,
+      () => (this.engines.isOn("glimmer") ? GLIMMER_ENDPOINT : undefined),
+    );
     this.skills = new SkillManager(dataDir);
     this.learning = new LearningLoop(dataDir);
     this.voiceId = new VoiceIdEngine(dataDir);
@@ -143,7 +175,8 @@ export class Hub extends EventEmitter {
       skills: this.skills,
       learning: this.learning,
       obsidianVault: () => this.obsidianVault(),
-      isUserBusy: () => [...this.sessions.values()].some((rt) => rt.running),
+      // 3D 생성 중엔 백그라운드 학습이 Ollama 모델을 올려 메모리를 뺏지 않게 미룬다
+      isUserBusy: () => this.studio3d.busy || [...this.sessions.values()].some((rt) => rt.running),
       onEvent: (status, cycle) => this.emitEvent({ type: "evolution", status, cycle }),
     });
     this.apple = new AppleNativeBridge();
@@ -212,6 +245,21 @@ export class Hub extends EventEmitter {
     this.routineExecutor = fn;
   }
 
+  get studio3dInstalled(): boolean {
+    return this.engines.list().some((x) => x.id === "studio3d" && x.state !== "missing");
+  }
+
+  /** 사용자가 직접 엔진을 켜고 끈다. 3D를 끄게 되면 진행 중인 3D 작업도 취소한다. */
+  async switchEngine(action: "start" | "stop", id: EngineId, switchOver = false): Promise<EngineStatus> {
+    if (action === "stop") {
+      if (id === "studio3d") await this.studio3d.cancelAll();
+      return this.engines.stop(id);
+    }
+    if (id === "glimmer" && switchOver) await this.studio3d.cancelAll();
+    if (id === "studio3d") this.studio3d.keepStudioOn();
+    return this.engines.start(id, { switchOver });
+  }
+
   /** GitHub 원클릭 MCP 도구함 상태 목록 */
   mcpCatalog() {
     return listMcpPresetStatuses(this.cfg.mcpPresets);
@@ -225,7 +273,17 @@ export class Hub extends EventEmitter {
 
   updateConfig(next: HubConfig) {
     saveConfig(this.dataDir, next);
+    const modeChanged = this.cfg.brain.privacyMode !== next.brain.privacyMode;
     this.cfg = next;
+    if (modeChanged) {
+      // 진행 중인 Pilot의 다음 단계가 다른 모델 경로로 넘어가지 않게 한다.
+      this.pilot.abort("보안 모드 전환");
+      this.emitEvent({ type: "securityMode", enabled: next.brain.privacyMode });
+    }
+  }
+
+  private requireAgentMode() {
+    if (this.cfg.brain.privacyMode) throw new Error("보안 모드에서는 외부 에이전트를 사용할 수 없습니다. 센티넬에 요청해 주세요.");
   }
 
   upsertProject(p: ProjectDef) {
@@ -378,6 +436,12 @@ export class Hub extends EventEmitter {
           "apple_calendar_today, apple_calendar_create, apple_reminders_list, apple_reminders_add, apple_notes_search, apple_notes_create 및 routines_list, routines_add 도구로 사용자의 일정·할 일·메모·반복 루틴을 직접 보조할 수 있다.",
         );
       }
+      if (this.studio3dInstalled) {
+        parts.push(
+          "## 이미지 → 3D 모델",
+          "사용자가 이미지를 3D 모델로 만들어 달라고 하면 model3d_create 도구를 쓰고 model3d_status로 확인한다. 하나에 보통 몇 분 걸리며, 허브가 엔진을 알아서 켜고 끄므로 image-to-3dlab을 직접 실행하지 마라.",
+        );
+      }
       const activePresets = this.mcpCatalog().filter((p) => p.ready);
       if (activePresets.length) {
         parts.push(
@@ -420,12 +484,17 @@ export class Hub extends EventEmitter {
   // ───────────────────────── 세션 ─────────────────────────
 
   async newSession(projectId: string, agentId?: string, opts: SessionOptions = {}): Promise<SessionMeta> {
+    this.requireAgentMode();
     const project = this.project(projectId);
     const aid = agentId || project.defaultAgent;
     const agent = await this.agentFor(aid, project);
     const ctx = this.buildContext(project) + (opts.readOnly ? "\n\n## 이 세션\n회의 토론 단계다. 파일을 읽고 조사만 하라. 쓰기·명령 실행·Mac 제어는 차단된다." : "");
     let rt: Runtime | undefined;
     const binding = opts.readOnly ? undefined : await this.bindMac(project, agent, () => rt);
+    if (this.cfg.brain.privacyMode) {
+      binding?.release();
+      this.requireAgentMode();
+    }
     const req: acp.NewSessionRequest = { cwd: project.root, mcpServers: [...(binding ? [binding.server] : []), ...this.sharedMcp(project, agent)] };
     if (agent.supportsSystemPrompt) req.systemPrompt = { mode: "append", content: [{ type: "text", text: ctx }] };
     const res = await agent.conn!.agent.request("session/new", req).catch((error) => {
@@ -452,6 +521,7 @@ export class Hub extends EventEmitter {
   }
 
   async resumeSession(sessionId: string): Promise<SessionMeta> {
+    this.requireAgentMode();
     if (this.sessions.has(sessionId)) return this.sessions.get(sessionId)!.meta;
     const meta = this.store.getSession(sessionId);
     if (!meta) throw new Error(`저장된 세션 없음: ${sessionId}`);
@@ -463,6 +533,7 @@ export class Hub extends EventEmitter {
     try {
       const binding = await this.bindMac(project, agent, () => rt);
       rt.releaseMac = binding?.release;
+      this.requireAgentMode();
       const req: acp.LoadSessionRequest = { sessionId, cwd: project.root, mcpServers: [...(binding ? [binding.server] : []), ...this.sharedMcp(project, agent)] };
       if (agent.supportsSystemPrompt) req.systemPrompt = { mode: "append", content: [{ type: "text", text: this.buildContext(project) }] };
       const loaded = await agent.conn!.agent.request("session/load", req);
@@ -636,6 +707,7 @@ export class Hub extends EventEmitter {
 
   /** 프롬프트를 보내고 이번 턴의 에이전트 응답 전체를 함께 돌려준다 */
   async ask(sessionId: string, text: string, opts?: { mode?: OrchestrationMode; source?: "desktop" | "voice" | "telegram" | "mobile" }): Promise<{ stopReason: acp.StopReason; text: string }> {
+    this.requireAgentMode();
     const rt = this.rtFor(sessionId);
     if (rt.running) throw new Error("이미 실행 중인 턴이 있음. 취소하거나 끝날 때까지 기다려야 함");
     const blocked = this.budgetBlock(rt);
@@ -724,6 +796,7 @@ export class Hub extends EventEmitter {
       }
 
       // 4) 프롬프트 전송
+      this.requireAgentMode();
       const body = rt.contextPending ? `<context>\n${this.buildContext(rt.project)}\n</context>\n\n${outgoing}` : outgoing;
       rt.contextPending = false;
       const res = await rt.agent.conn!.agent.request("session/prompt", {
@@ -980,6 +1053,11 @@ export class Hub extends EventEmitter {
         apple: this.apple,
         docs: this.docs,
         proactive: this.proactive,
+        studio3d: this.studio3dInstalled ? this.studio3d : undefined,
+        insideProject: (imagePath) => {
+          const root = fs.realpathSync(project.root);
+          return checkModelImage(imagePath).startsWith(root + path.sep);
+        },
         onGitHubChanged: () => this.emitEvent({ type: "githubUpdated" }),
         approveExternalWrite: async (summary, reason, detail, signal) => {
           const rt = runtime();
@@ -1282,6 +1360,8 @@ export class Hub extends EventEmitter {
   }
 
   shutdown() {
+    this.studio3d.close();
+    this.engines.stopWatch();
     this.proactive.stopScheduler();
     this.evolution.close();
     this.pilot.abort("허브 종료");

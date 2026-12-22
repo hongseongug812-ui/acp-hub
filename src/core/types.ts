@@ -1,3 +1,5 @@
+import type { EngineStatus } from "./localEngines.js";
+import type { Model3dJob } from "./studio3d.js";
 import type { BrainConfig } from "./brain.js";
 import type { ProjectBlueprint } from "./builder.js";
 import type { IngestedDoc } from "./docInbox.js";
@@ -137,6 +139,14 @@ export interface HubConfig {
   remote: RemoteConfig;
   evolution: EvolutionConfig;
   proactive: ProactiveConfig;
+  engines: EnginesConfig;
+}
+
+export interface EnginesConfig {
+  /** Glimmer를 이만큼(분) 안 쓰면 끈다. 0이면 끄지 않는다. */
+  glimmerIdleMinutes: number;
+  /** 완성한 3D 모델을 저장할 폴더. 비우면 ~/ACP-Lab/3d-models */
+  model3dDir: string;
 }
 
 export interface SessionMeta {
@@ -250,6 +260,7 @@ export interface CouncilState {
 }
 
 export type HubEvent =
+  | { type: "securityMode"; enabled: boolean }
   | { type: "session"; session: SessionMeta }
   | { type: "transcript"; sessionId: string; entry: TranscriptEntry }
   | { type: "agentChunk"; sessionId: string; text: string }
@@ -269,4 +280,7 @@ export type HubEvent =
   | { type: "proactive"; suggestion: ProactiveSuggestion | null }
   | { type: "routines"; routines: HeartbeatRoutine[] }
   | { type: "docSaved"; doc: IngestedDoc }
+  | { type: "engines"; engines: EngineStatus[] }
+  | { type: "models3d"; jobs: Model3dJob[] }
+  | { type: "model3dFinished"; job: Model3dJob }
   | { type: "notice"; level: "info" | "warn" | "error"; text: string };

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { parseKoreanScheduleInput } from "./apple.js";
+import { parseEngineText, type EngineId } from "./localEngines.js";
 import { parseRoutineText, type HeartbeatRoutine } from "./proactive.js";
 import { readJson, writeJsonAtomic } from "./store.js";
 
@@ -19,6 +20,7 @@ export interface ActivitySnapshot {
 type AssistantIntent =
   | { type: "activity" }
   | { type: "help" }
+  | { type: "tour" }
   | { type: "return-app" }
   | { type: "timers" }
   | { type: "cancel-timer" }
@@ -32,6 +34,10 @@ type AssistantIntent =
   | { type: "memory-save"; content: string }
   | { type: "memory-search"; query: string }
   | { type: "voice-stop" }
+  | { type: "engine-switch"; action: "start" | "stop"; engine: EngineId }
+  | { type: "engine-status" }
+  | { type: "model3d-create"; imagePath?: string; character: boolean }
+  | { type: "model3d-status" }
   | { type: "hud-mode"; mode: "nexus" | "orb" | "sentinel" | "vision" }
   | { type: "pet-mode"; on: boolean }
   | { type: "quotas" }
@@ -60,18 +66,26 @@ function duration(text: string): number {
 
 export function parseAssistantText(input: string): AssistantIntent | undefined {
   const text = input.normalize("NFC").trim().replace(/[.!?。]+$/, "");
-  if (/^(?:도움말|(?:너(?:는|가) )?뭐(?:를|까지)? (?:할 수 있어|할 줄 알아)|어떤 기능(?:이)? 있어)$/.test(text)) return { type: "help" };
+  if (/^도움말$/.test(text)) return { type: "help" };
+  if (/^(?:(?:너희?|너네|니들|얘네|허브)(?:는|가|들은|들)?\s*)?(?:(?:무슨|어떤)\s*기능(?:이|들)?\s*(?:있어|있니|있냐|있지)|기능(?:이|은)?\s*(?:뭐|뭐뭐|뭐가|어떤\s*게)\s*(?:있어|있니|있냐|있지|야)|기능\s*(?:소개|설명)(?:\s*(?:좀\s*)?(?:해\s*)?(?:줘|주세요|해봐))?|뭐(?:를|까지)?\s*할\s*(?:수|줄)\s*(?:있어|있니|있냐|알아)|자기\s*소개\s*(?:좀\s*)?(?:해\s*)?(?:줘|주세요|해봐))$/.test(text)) return { type: "tour" };
   if (/^(?:지금 |현재 )?(?:몇\s*시(?:야|예요|인가요)?|시간\s*(?:알려|보여)\s*(?:줘|주세요)?|what\s+time\s+is\s+it)$/i.test(text)) return { type: "time" };
   if (/^(?:오늘\s*)?(?:며칠(?:이야|이에요)?|무슨\s*요일(?:이야|이에요)?|날짜\s*(?:알려|보여)\s*(?:줘|주세요)?|what\s+date\s+is\s+it)$/i.test(text)) return { type: "date" };
   if (/^(?:아침\s*브리핑|오늘(?:의)?\s*브리핑|morning\s*brief)(?:\s*(?:보여|알려|읽어)\s*(?:줘|주세요))?$/i.test(text)) return { type: "briefing" };
   if (/^(?:말\s*멈춰|조용히\s*해|그만\s*말해|음성\s*중지|stop\s*talking|shut\s*up)$/i.test(text)) return { type: "voice-stop" };
   if (/^(?:파일럿\s*중단|파일럿\s*멈춰|pilot\s*(?:stop|abort))$/i.test(text)) return { type: "pilot-abort" };
-  if (/^(?:센티넬\s*모드|휴머노이드\s*모드|humanoid\s*mode|sentinel\s*mode)(?:\s*(?:켜|전환)(?:줘|해\s*줘)?)?$/i.test(text)) return { type: "hud-mode", mode: "sentinel" };
+  if (/^(?:(?:센티넬\s*)?보안\s*모드|센티넬\s*모드|휴머노이드\s*모드|humanoid\s*mode|sentinel\s*mode)(?:\s*(?:켜|활성화|전환)(?:줘|해\s*줘)?)?$/i.test(text)) return { type: "hud-mode", mode: "sentinel" };
   if (/^(?:오브\s*모드|뉴럴\s*오브|orb\s*mode)(?:\s*(?:켜|전환)(?:줘|해\s*줘)?)?$/i.test(text)) return { type: "hud-mode", mode: "orb" };
   if (/^(?:비전\s*모드|웹캠\s*모드|vision\s*mode)(?:\s*(?:켜|전환)(?:줘|해\s*줘)?)?$/i.test(text)) return { type: "hud-mode", mode: "vision" };
   if (/^(?:넥서스\s*모드|3d\s*모드|nexus\s*mode)(?:\s*(?:켜|전환)(?:줘|해\s*줘)?)?$/i.test(text)) return { type: "hud-mode", mode: "nexus" };
   if (/^(?:펫\s*모드|미니\s*모드|축소(?:해\s*(?:줘|주세요))?|작게\s*(?:줄여|축소해)(?:\s*(?:줘|주세요))?|pet\s*mode)$/i.test(text)) return { type: "pet-mode", on: true };
   if (/^(?:원래\s*크기|크게\s*열어|확대(?:해\s*(?:줘|주세요))?|메인\s*창\s*열어)$/i.test(text)) return { type: "pet-mode", on: false };
+  const make3d = text.match(
+    /^(?:(\/.+\.(?:png|jpe?g|webp))\s*(?:을|를)?\s*)?(?:(?:이거|이것|이|방금(?:\s*(?:올린|넣은))?)\s*)?(?:(?:이미지|사진|그림)\s*)?(?:을|를)?\s*(캐릭터\s*)?3d\s*(?:모델(?:링)?|(캐릭터))?\s*(?:로|으로)?\s*(?:만들어|변환해|바꿔)\s*(?:줘|주세요)$/i,
+  );
+  if (make3d) return { type: "model3d-create", imagePath: make3d[1], character: Boolean(make3d[2] || make3d[3]) };
+  if (/^3d\s*(?:작업|생성|모델)\s*(?:상태|진행(?:\s*(?:상황|률))?|목록)(?:\s*(?:보여|알려)\s*(?:줘|주세요))?$/i.test(text)) return { type: "model3d-status" };
+  const engine = parseEngineText(text);
+  if (engine) return engine.action === "status" ? { type: "engine-status" } : { type: "engine-switch", action: engine.action, engine: engine.engine };
   if (/^(?:남은\s*사용량|구독\s*사용량|사용량\s*(?:알려|보여)\s*(?:줘|주세요)?|쿼터\s*(?:보여\s*줘|확인)|애들\s*남은\s*사용량)$/.test(text)) return { type: "quotas" };
   if (/^(?:구글\s*(?:일정|메일|요약|확인)|오늘\s*(?:구글\s*)?일정\s*보여\s*줘|새\s*메일\s*(?:있어|확인해\s*줘))$/.test(text)) return { type: "google-overview" };
   if (/^(?:링크\s*자료함\s*리포트|자료함\s*종합|스레드\s*정리\s*보여\s*줘)$/.test(text)) return { type: "links-report" };

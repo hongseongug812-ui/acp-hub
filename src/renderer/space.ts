@@ -977,6 +977,55 @@ function setAgents(list: AgentView[]) {
   wake();
 }
 
+// ───────── 기능 소개: 한 명이 앞에 나와 말하고 나머지는 주위를 돈다 ─────────
+let tour: { speaker?: string; station: Station; stage: THREE.Vector3 } | undefined;
+let tourHandler: (x: number, y: number) => void = () => undefined;
+
+function startTour(station: Station, speaker?: string) {
+  const isle = ISLES[station];
+  const yaw = station === "core" ? 0 : Math.atan2(isle.pos.x, isle.pos.z) + 0.35;
+  const toCamera = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+  const stage = isle.pos.clone().addScaledVector(toCamera, station === "core" ? 40 : 7).add(new THREE.Vector3(0, station === "core" ? 12 : 8, 0));
+  tour = { speaker: speaker && drones.has(speaker) ? speaker : undefined, station, stage };
+  follow = undefined;
+  current = station;
+  // 말하는 드론을 왼쪽에 두고 오른쪽은 말풍선 자리로 비운다
+  const right = new THREE.Vector3(toCamera.z, 0, -toCamera.x);
+  flyTo({ target: stage.clone().addScaledVector(right, 6), yaw, pitch: 0.14, dist: 30 }, 1800);
+}
+
+function endTour() {
+  if (!tour) return;
+  tour = undefined;
+  flyTo(viewOf(current), 1600);
+}
+
+/** 소개 중인 드론의 자리. index는 말하는 드론을 뺀 순서 */
+function tourSpot(d: Drone, index: number, count: number): THREE.Vector3 {
+  const { stage, speaker } = tour!;
+  if (d.id === speaker) return stage.clone().add(new THREE.Vector3(0, Math.sin(time * 2.4) * 0.45, 0));
+  const a = time * 0.7 + (index / Math.max(1, count)) * Math.PI * 2;
+  return stage.clone().add(new THREE.Vector3(Math.cos(a) * 9, 3.5 + Math.sin(time * 1.8 + index * 2) * 1.2, Math.sin(a) * 9));
+}
+
+function moveTourDrone(d: Drone, index: number, count: number, dt: number) {
+  const spot = tourSpot(d, index, count);
+  const far = d.group.position.distanceTo(spot) > 3;
+  if (paused) d.group.position.copy(spot);
+  else d.group.position.lerp(spot, 1 - Math.exp(-dt * 2.6));
+  d.flight = undefined;
+  if (far && !paused) {
+    d.body.lookAt(spot);
+    return;
+  }
+  d.body.lookAt(camera.position);
+  if (d.id === tour!.speaker) {
+    // 말하는 동안 고개를 까딱까딱
+    d.body.rotateX(Math.sin(time * 5) * 0.12);
+    d.body.rotateZ(Math.sin(time * 2.3) * 0.16);
+  } else d.body.rotateZ(Math.sin(time * 3 + index) * 0.3);
+}
+
 function tintClone(src: THREE.Object3D, color: THREE.Color): THREE.Object3D {
   const c = src.clone(true);
   c.traverse((o) => {
@@ -1335,6 +1384,29 @@ function setExplore(on: boolean) {
   }
 }
 
+/** 얼굴 위치에 따라 시점이 살짝 따라 움직인다 */
+const look = { x: 0, y: 0 };
+const lookGoal = { x: 0, y: 0 };
+
+/** 손짓으로 돌리기 (라디안) */
+function orbitBy(yaw: number, pitch: number) {
+  if (tour) return;
+  flight = undefined;
+  follow = undefined;
+  cam.yaw += yaw;
+  cam.pitch = exploring ? THREE.MathUtils.clamp(cam.pitch - pitch, -1.3, 1.3) : THREE.MathUtils.clamp(cam.pitch + pitch, -0.12, 1.25);
+  wake();
+}
+
+/** 손짓으로 확대 (1보다 작으면 가까이) */
+function zoomBy(factor: number) {
+  if (tour || exploring) return;
+  flight = undefined;
+  follow = undefined;
+  cam.dist = THREE.MathUtils.clamp(cam.dist * factor, 27, 275);
+  wake();
+}
+
 /** 특정 드론을 카메라가 따라간다 (명령 직후 연출) */
 function followAgent(id: string, seconds = 3.5) {
   if (exploring || reduced.matches || !drones.has(id)) return;
@@ -1447,7 +1519,9 @@ function frame(now: number) {
     const dir = new THREE.Vector3(-Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), -Math.cos(cam.yaw) * Math.cos(cam.pitch));
     camera.lookAt(cam.target.clone().add(dir));
   } else {
-    const pos = camPosition(cam);
+    look.x += (lookGoal.x - look.x) * Math.min(1, dt * 5);
+    look.y += (lookGoal.y - look.y) * Math.min(1, dt * 5);
+    const pos = camPosition({ ...cam, yaw: cam.yaw + look.x, pitch: cam.pitch + look.y });
     pos.y += lift;
     camera.position.copy(pos);
     camera.lookAt(cam.target);
@@ -1509,8 +1583,11 @@ function frame(now: number) {
   linkBeamMat.opacity = macActive > 0 ? 0.35 + Math.sin(time * 14) * 0.1 : 0.04;
 
   // 드론
+  const others = tour ? [...drones.keys()].filter((id) => id !== tour!.speaker) : [];
   for (const d of drones.values()) {
-    if (d.flight) {
+    if (tour) {
+      moveTourDrone(d, others.indexOf(d.id), others.length, dt);
+    } else if (d.flight) {
       d.flight.t = Math.min(1, d.flight.t + dt / d.flight.dur);
       const t = ease(d.flight.t);
       const p = d.flight.curve.getPoint(t);
@@ -1600,6 +1677,11 @@ function frame(now: number) {
   }
   camera.updateMatrixWorld();
   placeLabels();
+  if (tour) {
+    // 까딱이는 드론이 아니라 서 있는 자리를 기준으로 해야 말풍선 버튼이 흔들리지 않는다
+    const at = tour.stage.clone().project(camera);
+    tourHandler(((at.x + 1) * canvas.clientWidth) / 2, ((1 - at.y) * canvas.clientHeight) / 2);
+  }
   if (composer) composer.render();
   else renderer.render(scene, camera);
   const moving = [...drones.values()].some((d) => d.flight);
@@ -1632,6 +1714,13 @@ declare global {
       macPulse(seconds?: number): void;
       setExplore(on: boolean): void;
       setPaused(on: boolean): void;
+      startTour(station: Station, speaker?: string): void;
+      endTour(): void;
+      /** 소개 중인 드론의 화면 위치 (3D 화면 왼쪽 위 기준 px) */
+      onTour(handler: (x: number, y: number) => void): void;
+      orbitBy(yaw: number, pitch: number): void;
+      zoomBy(factor: number): void;
+      setLook(x: number, y: number): void;
       onPick(handler: (station: Station) => void): void;
       onPickRepo(handler: (repo: GitHubRepoView) => void): void;
       onRoom(handler: (station: Station | undefined, customLabel?: string) => void): void;
@@ -1654,6 +1743,12 @@ window.space = {
   macPulse(seconds = 4) { macActive = seconds; wake(); },
   setExplore,
   setPaused(on) { paused = on; wake(); },
+  startTour,
+  endTour,
+  onTour(handler) { tourHandler = handler; },
+  orbitBy,
+  zoomBy,
+  setLook(x, y) { lookGoal.x = x; lookGoal.y = y; wake(); },
   onPick(handler) { pickHandler = handler; },
   onPickRepo(handler) { pickRepoHandler = handler; },
   onRoom(handler) { roomHandler = handler; },

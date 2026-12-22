@@ -93,7 +93,24 @@ select { cursor: pointer }
 .intro { text-align: center; padding: 0 14px clamp(18px, 3.8vh, 42px) }
 .intro h1 { font-size: clamp(27px, 2.4vw, 36px); font-weight: 640; letter-spacing: -.046em }
 .intro p { color: var(--dim); margin-top: 10px; font-size: 14px; letter-spacing: -.015em }
-.sceneControls { display: flex; justify-content: center }
+.sceneControls { display: flex; justify-content: center; align-items: center; gap: 10px }
+.sceneControls > button, .localShield { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 580 }
+.sceneControls > button { height: 38px; padding: 0 13px; border-radius: 12px }
+.sceneControls > button svg, .localShield svg { width: 16px; height: 16px }
+#securityMode, .localShield { color: #87e5db }
+#securityMode { background: #102728; border: 1px solid #25504e }
+#securityMode:hover { background: #173738; border-color: #41958e }
+.localShield { margin-inline: 6px; white-space: nowrap }
+body:not(.hud-sentinel) :is(#sentinelFocus, #sentinelPrivacyBtn),
+body.hud-sentinel :is(#hudModeBar, #securityMode, #councilToggle, .strategy) { display: none }
+@media (max-width: 1140px) {
+  .sceneControls { gap: 6px }
+  .sceneControls > button, .sceneControls #hudModeBar button { padding-inline: 8px }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body.sentinel-solo #sentinelHud { animation: sentinelEnter .48s cubic-bezier(.2,.75,.2,1) }
+  @keyframes sentinelEnter { from { opacity: 0; transform: translateY(16px) scale(.93) } }
+}
 #hudModeBar { display: inline-flex; padding: 4px; gap: 2px; border-radius: 12px; background: #17181f; border: 1px solid var(--line) }
 #hudModeBar button { gap: 7px; padding: 6px 13px; border: 0; border-radius: 8px; background: transparent; color: #a8aaba; font-size: 12px; font-weight: 520 }
 #hudModeBar svg { width: 16px; height: 16px }
@@ -282,6 +299,51 @@ body.hud-sentinel #scene {
 @container (max-height: 370px) {
   .sentinelStatSub { display: none }
   .sentinelStatBtn { min-height: 34px }
+}
+#sentinelNotice { display: none }
+/* 다른 패널·세션을 열면 즉시 일반 작업 공간으로 돌아간다. */
+body.hud-sentinel.sentinel-solo:has(#center:not([hidden], .inSession, .inCouncil)) {
+  grid-template-rows: 1fr;
+  & :is(.topbar, .telemetry, .sidebar, #hud, .sceneControls,
+    .sentinelTopBar, .sentinelPanel, .sentinelOps, .sentinelCenterHint) { display: none }
+  &:not(.sentinel-compose) #center footer { display: none }
+  & #center footer {
+    position: fixed; bottom: 5%; left: 50%; transform: translateX(-50%); z-index: 2;
+    width: min(540px, 78vw);
+  }
+  & .composer {
+    flex-direction: row; align-items: center; padding: 8px 9px 8px 16px; gap: 6px;
+    background: #1b1b33ee; border-radius: 24px; box-shadow: 0 14px 45px #08061888;
+  }
+  & #input { font-size: 14px; line-height: 28px }
+  & .composerActions { flex: none; flex-wrap: nowrap }
+  & .composerActions > :not(#send, #voiceToggle), & #proactiveBanner { display: none }
+  & #send { border-radius: 50% }
+  & #assistantReply { background: #22203dea; border-radius: 16px }
+  & .workbench, & .console { grid-template-columns: minmax(0, 1fr) }
+  & #center { grid-template-rows: minmax(0, 1fr); padding: 0 }
+  & #scene {
+    border: 0; border-radius: 0;
+    background:
+      radial-gradient(ellipse 29% 9% at 50% 77%, #7166f423, transparent),
+      radial-gradient(ellipse 36% 49% at 50% 46%, color-mix(in srgb, var(--sentinel-wash) 65%, transparent), transparent),
+      radial-gradient(ellipse 42% 44% at 37% 52%, #2466c426, transparent),
+      linear-gradient(155deg, #0e0f20, #100f24 62%, #090b16);
+  }
+  & #sentinelHud, & .sentinelMid { display: grid; grid-template: 1fr / 1fr; padding: 0; overflow: hidden }
+  & .sentinelMid::before { display: none }
+  & .sentinelCenterHit { border-radius: 0; cursor: pointer }
+  & .sentinelCenterHit:focus-visible { outline-offset: -5px }
+  & #sentinelCanvas { transition: transform .28s ease-out, opacity .22s }
+  &.sentinel-away #sentinelCanvas { transform: scale(.25); opacity: 0 }
+  & #sentinelNotice {
+    display: block; position: absolute; top: 5%; z-index: 2; justify-self: center;
+    padding: 8px 16px; border-radius: 30px; color: var(--sentinel-accent);
+    border: 1px solid currentColor; background: #18152a;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.sentinel-solo #sentinelCanvas { transition: none !important }
 }
 .sceneAction { padding: 6px 10px; background: #16172bdc; color: #e2dcfa; border-color: #c5b1ff42; font-size: 12px; backdrop-filter: blur(12px) }
 .sceneAction svg { width: 14px; height: 14px }
@@ -512,7 +574,7 @@ footer { min-width: 0; width: min(680px, 88%); margin-inline: auto; container-ty
 .hudRow { width: calc(100% + 14px); margin-inline: -7px; min-height: clamp(29px, 3.8vh, 39px); padding: 4px 6px; justify-content: flex-start; gap: 10px; background: transparent; border-color: transparent; color: #c3c5d2; font-size: 13px }
 .hudRow svg { width: 16px; height: 16px; color: #9c9eb2 }
 .hudRow b { margin-left: auto; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums }
-.hudSection:nth-child(2) .hudRow b { min-width: 24px; padding: 1px 5px; border-radius: 6px; background: #21222b }
+.hudSection:nth-child(3) .hudRow b { min-width: 24px; padding: 1px 5px; border-radius: 6px; background: #21222b }
 .avatar { width: 27px; height: 27px; flex: none; display: grid; place-items: center; border-radius: 8px; color: var(--c, var(--accent)); background: color-mix(in srgb, var(--c, var(--accent)) 11%, #171820); font: 700 12px var(--mono) }
 .avatar svg { width: 17px; height: 17px }
 
@@ -731,3 +793,61 @@ body.has3d:not(.hud-orb, .hud-sentinel) #center:not(.inSession, .inCouncil) {
 }
 body.has3d:not(.hud-orb, .hud-sentinel) #center:not(.inSession, .inCouncil) :is(.intro, .shortcuts) { display: none }
 body.has3d:not(.hud-orb, .hud-sentinel) #center:not(.inSession, .inCouncil) footer { width: 100% }
+
+/* 로컬 AI 엔진 스위치 */
+.engineRow { display: flex; align-items: center; gap: 8px; min-height: clamp(29px, 3.8vh, 39px) }
+.engineRow .engineName { flex: 1; justify-content: flex-start; margin-left: -7px; padding: 4px 6px; overflow: hidden; background: transparent; border-color: transparent; color: #c3c5d2; font-size: 13px }
+.engineRow em { flex: none; color: var(--dim); font-size: 11.5px; font-style: normal; white-space: nowrap }
+.engineRow:is(.running, .external) em { color: var(--ok) }
+.engineRow:is(.starting, .stopping) em { color: var(--amber) }
+.engineRow.error em { color: var(--danger) }
+.engineSwitch { flex: none; justify-content: flex-start; width: 36px; height: 20px; padding: 2px; border-radius: 999px; background: #2b2d3a; border-color: #3d3f50 }
+.engineSwitch i { width: 14px; height: 14px; border-radius: 50%; background: #a8aaba; transition: transform .16s, background .16s }
+.engineSwitch[aria-checked="true"] { background: #1f4a3b; border-color: #3f7e69 }
+.engineSwitch[aria-checked="true"]:hover:not(:disabled) { background: #265a48; border-color: #3f7e69 }
+.engineSwitch[aria-checked="true"] i { transform: translateX(16px); background: var(--ok) }
+.engineLog { max-height: 260px; margin: 0; overflow: auto; white-space: pre-wrap }
+.engineIdle { display: flex; white-space: nowrap; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--dim) }
+#panel .engineIdle select { flex: none; width: auto; padding: 4px 8px; font-size: 12px }
+
+/* 이미지 → 3D 모델 */
+.model3dList { display: grid }
+.model3dRow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line) }
+.model3dText { display: grid; flex: 1; min-width: 160px }
+.model3dText > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.model3dText > .warn { white-space: normal }
+.model3dRow button { padding: 5px 11px; font-size: 12.5px }
+.model3dBar { width: 120px; height: 5px; border: 0; appearance: none }
+.model3dBar::-webkit-progress-bar { border-radius: 4px; background: #32364e }
+.model3dBar::-webkit-progress-value { border-radius: 4px; background: var(--accent) }
+.model3dDialog { width: min(760px, 94vw) }
+.model3dView { height: min(56vh, 520px); margin: 12px 0; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: radial-gradient(circle, #2a2c3c, #12131a) }
+.model3dView canvas { display: block; cursor: grab }
+.model3dOptions { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 14px; margin: 14px 0 }
+.model3dOptions [hidden] { display: none }
+#m3dHint { margin-bottom: 14px; user-select: text; overflow-wrap: anywhere }
+#panel .model3dMove { width: auto; padding: 5px 8px; font-size: 12.5px }
+
+/* 기능 소개 */
+.tourBubble { position: absolute; left: 0; top: 0; z-index: 4; display: grid; gap: 8px; width: min(340px, 78%); padding: 16px; border: 1px solid #5b4f8c; border-radius: 14px; background: #16172af2; box-shadow: 0 14px 44px #0009 }
+.tourBubble[hidden], .gesturePreview[hidden] { display: none }
+.tourBubble header { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: var(--accent) }
+.tourBubble h2 { font-size: 18px }
+.tourBubble p { font-size: 14.5px; line-height: 1.6; color: #dcdce8 }
+.tourBubble .row { margin-top: 4px }
+.tourBubble button { padding: 6px 12px; font-size: 12.5px }
+.tourBubble #tourStop { margin-left: auto }
+body.touring #scene :is(#mapLabels, .mapTools, .mapHint) { display: none }
+body:not(.has3d).touring .tourBubble { left: 50%; top: 50%; translate: -50% -50% }
+
+/* 손·얼굴 제스처 */
+.gestureGuide { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 24px; margin: 6px 0 }
+.gestureGuide > div { display: grid; grid-template-columns: 46px 1fr; align-items: center; padding: 10px 0; border-top: 1px solid var(--line) }
+.gestureGuide .gestureIcon { grid-row: span 2; font-size: 22px }
+.gesturePreview { position: fixed; right: 16px; bottom: 44px; z-index: 5; width: 200px; overflow: hidden; border: 1px solid #5b4f8c; border-radius: 12px; background: #11121a; box-shadow: 0 10px 34px #0009 }
+.gesturePreview video { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; transform: scaleX(-1); background: #08090f }
+.gesturePreview > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 8px 7px 11px; font-size: 12px }
+.gesturePreview button { flex: none; padding: 3px 8px; font-size: 11.5px }
+.gestureCursor { position: fixed; inset: 0 auto auto 0; width: 30px; height: 30px; margin: -15px 0 0 -15px; padding: 0; border: 3px solid var(--accent); border-radius: 50%; background: #b6a6ff30; box-shadow: 0 0 18px #b6a6ff80; pointer-events: none; overflow: visible }
+.gestureCursor.pressed { background: #b6a6ffcc; border-color: #fff }
+#hudModeBar #gestureTab.live { color: var(--ok) }

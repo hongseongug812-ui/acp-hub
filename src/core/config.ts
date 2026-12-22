@@ -109,6 +109,7 @@ export function defaultConfig(): HubConfig {
     remote: defaultRemoteConfig(),
     evolution: defaultEvolutionConfig(),
     proactive: defaultProactiveConfig(),
+    engines: { glimmerIdleMinutes: 30, model3dDir: "" },
   };
 }
 
@@ -151,6 +152,7 @@ export function loadConfig(dataDir: string): HubConfig {
     evolution: { ...def.evolution, ...(raw.evolution ?? {}) },
     mcpPresets: { ...def.mcpPresets, ...(raw.mcpPresets ?? {}) },
     proactive: { ...def.proactive, ...(raw.proactive ?? {}) },
+    engines: { ...def.engines, ...(raw.engines ?? {}) },
   };
 }
 
@@ -211,6 +213,9 @@ export function validateConfig(cfg: HubConfig): string[] {
     }
   }
   if (!/^\d{2}:\d{2}$/.test(cfg.briefing?.time ?? "")) errs.push("briefing.time은 HH:MM 형식");
+  const idle = cfg.engines?.glimmerIdleMinutes;
+  if (idle !== undefined && !(Number.isFinite(idle) && idle >= 0)) errs.push("engines.glimmerIdleMinutes는 0 이상의 숫자");
+  if (cfg.engines?.model3dDir && !path.isAbsolute(cfg.engines.model3dDir)) errs.push("engines.model3dDir는 절대경로여야 함");
   if (cfg.autonomy && cfg.autonomy !== "ask" && cfg.autonomy !== "project-auto") errs.push("autonomy는 ask 또는 project-auto");
   for (const id of cfg.council?.agents ?? []) if (!agentIds.has(id)) errs.push(`council.agents에 없는 에이전트: ${id}`);
   if (cfg.council?.moderator && !agentIds.has(cfg.council.moderator)) errs.push(`council.moderator가 없음: ${cfg.council.moderator}`);

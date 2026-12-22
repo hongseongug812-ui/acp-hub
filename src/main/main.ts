@@ -5,8 +5,10 @@ import * as path from "node:path";
 import { macActions, systemDesktopControl } from "../core/mac.js";
 import { Hub } from "../core/hub.js";
 import { buildBriefing, buildBriefingData, startBriefingScheduler } from "../core/briefing.js";
+import { GestureAssets } from "../core/gestureAssets.js";
 import { AssistantTimers, humanDuration, parseAssistantText, type ActivitySnapshot, type AssistantTimer } from "../core/assistant.js";
 import { DesktopActivity } from "./activity.js";
+import { SentinelFlight } from "./sentinelFlight.js";
 import { inferRoom, parseLabCommand } from "../core/command.js";
 import { agentRole } from "../core/agentRoles.js";
 import { localDay } from "../core/store.js";
@@ -15,6 +17,8 @@ import { analyzeComplexity } from "../core/brain.js";
 import { parseGoogleCredentialsJson } from "../core/google.js";
 import { extractUrlsAndMemo, LINK_CATEGORIES, shouldAutoCurateLinks, type LinkCategory } from "../core/links.js";
 import { RECOMMENDED_PRESET_IDS } from "../core/mcpCatalog.js";
+import type { EngineId, EngineState } from "../core/localEngines.js";
+import { checkModelImage, MODEL3D_IMAGE_EXTS, MODEL3D_MOVES, RIG_INSTALL_COMMAND, type Model3dOptions, type Model3dState } from "../core/studio3d.js";
 import type { MemoryCategory } from "../core/memory.js";
 import type { OrchestrationMode } from "../core/orchestrator.js";
 import { formatRoutineSchedule, parseRoutineText, type HeartbeatRoutine, type ProactiveConfig } from "../core/proactive.js";
@@ -56,11 +60,19 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 let win: BrowserWindow | null = null;
 let petWin: BrowserWindow | null = null;
+const sentinelFlight = new SentinelFlight(() => win, () => {
+  const pilot = hub.pilot.state;
+  return pilot.status === "running" ? pilot.ui?.elements ?? [] : [];
+});
 let tray: Tray | null = null;
 let hub: Hub;
 let quitting = false;
+let enginesStopped = false;
+/** 가장 최근에 끌어다 놓은 이미지 ("이거 3D로 만들어줘") */
+let recentImages: string[] = [];
 let timers: AssistantTimers;
 let activity: DesktopActivity;
+let gestureAssets: GestureAssets;
 let briefingTimer: NodeJS.Timeout | undefined;
 let quotaPollTimer: NodeJS.Timeout | undefined;
 let clipboardPollTimer: NodeJS.Timeout | undefined;
@@ -158,6 +170,51 @@ function setPetMode(on: boolean, openTab?: string) {
   }
 }
 
+const MODEL3D_STATE_LABEL: Record<Model3dState, string> = {
+  queued: "대기",
+  starting: "준비 중",
+  running: "만드는 중",
+  done: "완성",
+  error: "실패",
+  cancelled: "취소됨",
+};
+
+const ENGINE_STATE_LABEL: Record<EngineState, string> = {
+  missing: "설치 안 됨",
+  stopped: "꺼짐",
+  starting: "켜는 중",
+  running: "켜짐",
+  external: "켜짐 (터미널)",
+  stopping: "끄는 중",
+  error: "오류",
+};
+
+function rememberImages(paths: unknown) {
+  const images = (Array.isArray(paths) ? paths.map(String) : []).filter((p) => MODEL3D_IMAGE_EXTS.includes(path.extname(p).toLowerCase()));
+  if (images.length) recentImages = images.slice(0, 8);
+}
+
+/** 이미지마다 3D 작업을 하나씩 넣는다 */
+function createModels3d(paths: string[], options: Model3dOptions = {}) {
+  if (!hub.studio3dInstalled) throw new Error("3D 스튜디오가 설치되어 있지 않습니다 (~/image-to-3dlab).");
+  if (!paths.length) throw new Error("이미지를 먼저 창에 끌어다 놓아 주세요.");
+  paths.forEach((p) => checkModelImage(p)); // 하나라도 문제면 시작하지 않는다
+  return paths.map((p) => hub.studio3d.create(p, "", options));
+}
+
+/** 트레이에서 엔진을 켜고 끈다 */
+async function toggleEngine(id: EngineId) {
+  try {
+    const status = hub.engines.list().find((x) => x.id === id);
+    if (status && ["running", "starting", "external"].includes(status.state)) await hub.switchEngine("stop", id);
+    else await hub.switchEngine("start", id);
+  } catch (e) {
+    const body = (e as Error).message;
+    send({ type: "notice", level: "warn", text: body });
+    if (Notification.isSupported()) new Notification({ title: "로컬 AI 엔진", body }).show();
+  }
+}
+
 function rebuildTrayMenu() {
   if (!tray) return;
   tray.setContextMenu(
@@ -165,14 +222,19 @@ function rebuildTrayMenu() {
       { label: "ACP Hub 열기 (⌘⇧Space)", click: () => setPetMode(false) },
       { label: "플로팅 펫 모드 축소 (⌘⇧P)", click: () => setPetMode(true) },
       { type: "separator" },
+      ...(hub?.engines.list() ?? []).map((x) => ({
+        label: `${x.name}: ${ENGINE_STATE_LABEL[x.state]}`,
+        enabled: x.state !== "missing" && x.state !== "stopping",
+        click: () => void toggleEngine(x.id),
+      })),
+      { type: "separator" },
       {
-        label: `프라이버시 모드 (로컬 전용): ${hub?.cfg.brain.privacyMode ? "켜짐" : "꺼짐"}`,
+        label: `센티넬 보안 모드 (로컬 전용): ${hub?.cfg.brain.privacyMode ? "켜짐" : "꺼짐"}`,
         click: () => {
           const next = structuredClone(hub.cfg);
           next.brain.privacyMode = !next.brain.privacyMode;
           hub.updateConfig(next);
-          send({ type: "notice", level: "info", text: `프라이버시 모드 ${next.brain.privacyMode ? "켜짐 (로컬 전용)" : "꺼짐 (하이브리드)"}` });
-          rebuildTrayMenu();
+          if (next.brain.privacyMode) showWindow();
         },
       },
       {
@@ -237,6 +299,7 @@ type AssistantEvent =
   | { type: "timerDue"; timer: AssistantTimer }
   | { type: "hudMode"; mode: "nexus" | "orb" | "sentinel" | "vision" }
   | { type: "openTab"; tab: string }
+  | { type: "tour" }
   | { type: "forwardPrompt"; text: string }
   | { type: "proactiveResult"; reply: string; openTab?: string };
 
@@ -361,6 +424,11 @@ async function assistantText(text: unknown, projectId?: string) {
       const created = hub.proactive.addRoutine(intent.routine);
       return `능동 루틴 등록 완료 · ${created.title} (${formatRoutineSchedule(created.schedule)}) — 앱이 켜져 있는 동안 자동 실행됩니다.`;
     }
+    case "tour":
+      if (hub.cfg.brain.privacyMode) return "지금은 보안 모드라 이 Mac의 로컬 모델로만 답하고, 새 에이전트 작업은 막습니다. 에이전트들의 기능 소개는 보안 모드를 끈 뒤 다시 물어봐 주세요.";
+      if (petWin && !petWin.isDestroyed() && petWin.isVisible()) setPetMode(false);
+      send({ type: "tour" });
+      return "에이전트들이 직접 소개해 드릴게요. ‘그만’이라고 하면 멈춥니다.";
     case "help":
       return "‘오늘 일정 알려줘’, ‘내일 오후 3시 팀 미팅 캘린더에 잡아줘’, ‘할 일에 과제 제출 추가해 줘’, ‘매일 아침 8시 30분에 브리핑해 줘’, ‘지금 화면 뭐야’, ‘10분 타이머’ 등을 입력하거나 PDF·링크를 창/펫에 끌어다 놓아 보세요.";
     case "time": {
@@ -376,11 +444,39 @@ async function assistantText(text: unknown, projectId?: string) {
       hub.store.saveBriefing(localDay(), md);
       return md;
     }
+    case "model3d-create":
+      try {
+        const jobs = createModels3d(intent.imagePath ? [intent.imagePath] : recentImages, { kind: intent.character ? "character" : "prop" });
+        return `3D 모델을 만들기 시작했습니다: ${jobs.map((j) => j.title).join(", ")}\n하나에 몇 분 걸리고, 끝나면 알려드릴게요.`;
+      } catch (e) {
+        return (e as Error).message;
+      }
+    case "model3d-status": {
+      const jobs = hub.studio3d.list().slice(0, 5);
+      return jobs.map((j) => `· ${j.title}: ${MODEL3D_STATE_LABEL[j.state]}${j.percent === undefined ? "" : ` ${j.percent}%`}${j.error ? ` — ${j.error}` : ""}`).join("\n") || "3D 작업이 없습니다.";
+    }
+    case "engine-status":
+      return (await hub.engines.refresh()).map((x) => `· ${x.name}: ${ENGINE_STATE_LABEL[x.state]}${x.error ? ` — ${x.error}` : ""}`).join("\n");
+    case "engine-switch": {
+      try {
+        const s = await hub.switchEngine(intent.action, intent.engine);
+        if (s.state === "starting") return `${s.name}을(를) 켜는 중입니다. 준비되면 알려드릴게요.`;
+        return `${s.name}: ${ENGINE_STATE_LABEL[s.state]}`;
+      } catch (e) {
+        return (e as Error).message;
+      }
+    }
     case "voice-stop":
       hub.speaker.stop();
       send({ type: "voice", state: "idle" });
       return "음성 출력을 멈췄습니다.";
     case "hud-mode":
+      if (intent.mode === "sentinel") {
+        if (!hub.cfg.brain.privacyMode) hub.updateConfig({ ...hub.cfg, brain: { ...hub.cfg.brain, privacyMode: true } });
+        else send({ type: "hudMode", mode: "sentinel" });
+        return "센티넬 보안 모드가 켜졌습니다. 로컬 모델만 사용합니다.";
+      }
+      if (hub.cfg.brain.privacyMode) return "허브로 돌아가려면 Esc를 누르고 보안 모드를 종료해 주세요.";
       send({ type: "hudMode", mode: intent.mode });
       return `HUD 모드를 ${intent.mode.toUpperCase()}로 전환했습니다.`;
     case "screen": {
@@ -498,6 +594,9 @@ function handlers(): Record<string, Handler> {
       mcpCatalog: hub.mcpCatalog(),
       proactiveStatus: hub.proactive.status(),
       routines: hub.proactive.listRoutines(),
+      engines: hub.engines.list(),
+      models3d: hub.studio3d.list(),
+      model3dSetup: { rigInstalled: hub.studio3d.rigInstalled, rigCommand: RIG_INSTALL_COMMAND, moves: MODEL3D_MOVES },
       petVisible: Boolean(petWin && !petWin.isDestroyed() && petWin.isVisible()),
       remoteStatus: {
         gatewayRunning: remoteGateway?.running ?? false,
@@ -509,6 +608,16 @@ function handlers(): Record<string, Handler> {
     newSession: (projectId: string, agentId?: string) => hub.newSession(projectId, agentId),
     resumeSession: (id: string) => hub.resumeSession(id),
     assistantText,
+    sentinelText: async (text: string, projectId?: string) => {
+      if (!hub.cfg.brain.privacyMode) throw new Error("보안 모드가 꺼졌습니다.");
+      const reply = await assistantText(text, projectId);
+      if (reply) return reply;
+      const result = await hub.brain.chat([
+        { role: "system", content: `${hub.cfg.userProfile}\n너는 이 Mac의 로컬 보안 비서 센티넬이다. 한국어로 간결하게 답하고 실행하지 않은 작업은 완료했다고 말하지 마라.` },
+        { role: "user", content: text },
+      ], { forceLocal: true });
+      return result.text;
+    },
     setActivity: (enabled: unknown) => {
       if (typeof enabled !== "boolean") throw new Error("잘못된 활동 설정입니다.");
       timers.setActivityEnabled(enabled);
@@ -677,6 +786,43 @@ function handlers(): Record<string, Handler> {
     knowledgeSyncObsidian: () => hub.knowledge.syncAllToObsidian(),
     knowledgeOpenDir: () => shell.openPath(hub.knowledge.rootDir),
 
+    // ───────── 로컬 AI 엔진 스위치 (Glimmer · 3D 스튜디오) ─────────
+    enginesRefresh: () => hub.engines.refresh(),
+    engineStart: (id: EngineId, switchOver = false) => hub.switchEngine("start", id, Boolean(switchOver)),
+    engineStop: (id: EngineId) => hub.switchEngine("stop", id),
+    engineLog: (id: EngineId) => hub.engines.readLog(id),
+    engineOpen: (id: EngineId) => {
+      const url = hub.engines.list().find((x) => x.id === id)?.openUrl;
+      if (!url || !hub.engines.isOn(id)) return;
+      hub.studio3d.keepStudioOn();
+      return shell.openExternal(url);
+    },
+    engineSetIdle: (minutes: number) => {
+      const next = structuredClone(hub.cfg);
+      next.engines.glimmerIdleMinutes = Number(minutes);
+      hub.updateConfig(next);
+    },
+    imagesDropped: (paths: string[]) => rememberImages(paths),
+    model3dCreate: (paths: string[], options?: Model3dOptions) => createModels3d((paths ?? []).slice(0, 8).map(String), options),
+    model3dAddMove: (id: string, move: string) => hub.studio3d.addMove(String(id), String(move)),
+    model3dRigReady: () => hub.studio3d.rigInstalled,
+    model3dPick: async () => {
+      const r = await dialog.showOpenDialog(win!, { properties: ["openFile", "multiSelections"], filters: [{ name: "이미지", extensions: MODEL3D_IMAGE_EXTS.map((x) => x.slice(1)) }] });
+      return r.canceled ? [] : r.filePaths.slice(0, 8);
+    },
+    model3dCancel: (id: string) => hub.studio3d.cancel(String(id)),
+    model3dRead: (id: string) => hub.studio3d.readModel(String(id)),
+    model3dReveal: (id: string) => {
+      const file = hub.studio3d.list().find((j) => j.id === id)?.file;
+      if (file) shell.showItemInFolder(file);
+    },
+
+    // ───────── 손·얼굴 제스처 (MediaPipe, 이 Mac 안에서만 처리) ─────────
+    gestureReady: () => gestureAssets.ready(),
+    gestureDownload: () => gestureAssets.download(),
+    gestureModel: (name: string) => gestureAssets.read(name),
+    gestureWasm: () => fs.promises.readFile(path.join(__dirname, "..", "renderer", "vendor", "mediapipe", "vision_wasm_internal.wasm")),
+
     brainHealth: () => hub.brain.health(),
     brainSetOllamaModels: (ollamaModel: string, ollamaVisionModel?: string) => {
       const next = structuredClone(hub.cfg);
@@ -696,7 +842,6 @@ function handlers(): Record<string, Handler> {
       const next = structuredClone(hub.cfg);
       next.brain.privacyMode = Boolean(enabled);
       hub.updateConfig(next);
-      rebuildTrayMenu();
       return next.brain.privacyMode;
     },
 
@@ -1068,6 +1213,7 @@ function handlers(): Record<string, Handler> {
     docAsk: (id: string, question: string) => hub.docs.ask(String(id), String(question ?? "")),
     docIngestFile: (filePath: string, memo?: string) => hub.docs.ingestFile(String(filePath), { memo }),
     docIngestFiles: async (filePaths: string[], memo?: string) => {
+      rememberImages(filePaths);
       const results = [];
       const errors = [];
       for (const fp of (filePaths || []).slice(0, 8)) {
@@ -1201,8 +1347,10 @@ app.whenReady().then(() => {
         },
       )
     : undefined;
-  hub = new Hub(path.join(app.getPath("userData"), "hub"), desktop);
+  const control = process.platform === "darwin" && desktop ? sentinelFlight.observe(desktop, () => hub.cfg.brain.privacyMode) : desktop;
+  hub = new Hub(path.join(app.getPath("userData"), "hub"), control);
   hub.obsidianDetector = detectObsidianVault;
+  gestureAssets = new GestureAssets(path.join(hub.dataDir, "gesture-models"));
   activity = new DesktopActivity(snapshot => send({ type: "activity", activity: snapshot }));
   timers = new AssistantTimers(hub.dataDir, (next) => {
     send({ type: "timers", timers: next });
@@ -1325,7 +1473,22 @@ app.whenReady().then(() => {
 
   hub.on("event", (e: HubEvent) => {
     send(e);
-    if (e.type === "pilot") updateTray();
+    if (e.type === "pilot") {
+      if (e.pilot.status === "aborted") sentinelFlight.stop();
+      updateTray();
+    }
+    if (e.type === "securityMode" && !e.enabled) sentinelFlight.stop();
+    if (e.type === "engines" || e.type === "securityMode") rebuildTrayMenu();
+    if (e.type === "model3dFinished" && e.job.state !== "cancelled") {
+      const done = e.job.state === "done";
+      const text = done ? `3D 모델 완성: ${e.job.title}` : `3D 모델 실패: ${e.job.title} — ${e.job.error ?? ""}`;
+      send({ type: "notice", level: done ? "info" : "warn", text });
+      if (!win?.isFocused() && Notification.isSupported()) {
+        const n = new Notification({ title: "ACP Hub", body: text });
+        n.on("click", () => { showWindow(); send({ type: "openTab", tab: "engines" }); });
+        n.show();
+      }
+    }
     if (e.type === "approval") {
       updateTray();
       if (!win?.isFocused() && Notification.isSupported()) {
@@ -1339,6 +1502,8 @@ app.whenReady().then(() => {
       new Notification({ title: "ACP Hub", body: e.text.slice(0, 200) }).show();
     }
   });
+
+  hub.engines.startWatch();
 
   createWindow();
   win?.on("focus", () => { void activity.sample(); });
@@ -1373,8 +1538,19 @@ app.whenReady().then(() => {
 
 app.on("second-instance", () => setPetMode(false));
 app.on("activate", () => setPetMode(false));
-app.on("before-quit", () => {
+app.on("before-quit", (e) => {
   quitting = true;
+  sentinelFlight.stop();
+  // 허브가 켠 엔진이 메모리에 남지 않게 먼저 끄고 다시 종료한다
+  if (!enginesStopped && hub?.engines.hasOwned()) {
+    e.preventDefault();
+    hub.studio3d.close();
+    void hub.engines.stopAll().catch(() => undefined).finally(() => {
+      enginesStopped = true;
+      app.quit();
+    });
+    return;
+  }
   globalShortcut.unregisterAll();
   clearInterval(briefingTimer);
   clearInterval(quotaPollTimer);

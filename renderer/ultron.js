@@ -6,6 +6,9 @@
   const $ = (id) => document.getElementById(id);
   let bridge = null;
   let hudMode = "orb";
+  let securityEnabled = false;
+  let modeVersion = 0;
+  let hubMode = "orb";
   let voiceState = "idle"; // "idle" | "listening" | "transcribing" | "speaking"
   let audioCtx = null;
   let micStream = null;
@@ -174,6 +177,13 @@
 
     if (hudMode !== "sentinel") return;
 
+    const notice = $("sentinelNotice");
+    notice.hidden = !approvals && !pilotRunning;
+    notice.textContent = [
+      approvals ? `승인 대기 ${approvals}건` : "",
+      pilotRunning ? "Pilot 실행 중" : "",
+    ].filter(Boolean).join(" · ");
+
     const badge = $("sentinelStateBadge");
     if (badge) {
       badge.className = `pill ${pilotRunning ? "danger" : approvals > 0 ? "warn" : evo.running ? "info" : "ok"}`;
@@ -190,11 +200,6 @@
       $("sentinelActiveApp").textContent = scope;
       $("sentinelActiveApp").title = scope;
     }
-    if ($("sentinelPrivacyLabel")) {
-      $("sentinelPrivacyLabel").textContent = privacy ? "로컬 전용" : "하이브리드 방벽";
-    }
-    $("sentinelPrivacyBtn")?.setAttribute("aria-pressed", String(privacy));
-
     const metrics = $("sentinelMetrics");
     if (metrics) {
       const makeCard = (icon, label, value, tone, sub, onClick) => {
@@ -229,7 +234,7 @@
           "shield", "보안 방벽",
           approvals > 0 ? `경보 ${approvals}건` : privacy ? "로컬 잠금" : "정상",
           approvals > 0 ? "warn" : "ok",
-          privacy ? "클라우드 전송 차단 중" : "인젝션·시크릿 필터 켜짐",
+          privacy ? "로컬 모델만 사용 중" : "인젝션·시크릿 필터 켜짐",
           () => bridge?.showPanel?.(approvals > 0 ? "approvals" : "brain"),
         ),
         makeCard(
@@ -260,16 +265,38 @@
     renderSentinelFeed(st);
   }
 
+  function setSentinelSolo(on) {
+    const center = $("sentinelCenterHit");
+    document.body.classList.toggle("sentinel-solo", on);
+    document.body.classList.remove("sentinel-compose");
+    center.setAttribute("aria-label", on ? "명령 입력 열기 · Esc로 보안 설정 열기" : "센티넬 전술 스캔");
+    center.title = on ? "" : "클릭해서 전술 레이더 스캔 및 상태 새로고침";
+    if (on) center.focus({ preventScroll: true });
+    else if (hudMode === "sentinel") $("sentinelFocus").focus({ preventScroll: true });
+  }
+
+  async function changeSecurityMode(enabled) {
+    try {
+      await bridge.call("setPrivacyMode", enabled);
+    } catch { /* call에서 오류 표시 */ }
+  }
+
   function setHudMode(mode) {
+    if (mode === "sentinel" && !securityEnabled) return changeSecurityMode(true);
+    if (mode !== "sentinel" && securityEnabled) {
+      bridge.toast("보안 모드를 종료하면 허브 화면을 바꿀 수 있어요.");
+      return;
+    }
     if (mode === "nexus" && !document.body.classList.contains("has3d")) {
       bridge?.toast("3D 화면을 사용하려면 WebGL이 필요합니다.", "warn");
       mode = "orb";
     }
     hudMode = mode;
-    for (const b of document.querySelectorAll("#hudModeBar button")) {
+    for (const b of document.querySelectorAll("#hudModeBar button[data-hud]")) {
       b.setAttribute("aria-pressed", String(b.dataset.hud === mode));
     }
     window.setHudVisualMode?.(mode);
+    setSentinelSolo(mode === "sentinel");
     if (mode === "nexus") void window.sync3dGithubRepos?.(false);
     if (mode === "sentinel") {
       window.triggerSentinelScan?.();
@@ -490,7 +517,9 @@
 
     try {
       const pcm16k = downsampleTo16k(captured, sr);
+      const version = modeVersion;
       const res = await bridge.call("voiceTranscribePcm", pcm16k);
+      if (version !== modeVersion) return;
       if (res?.rejectedByVoiceId) {
         bridge.toast(`Voice ID 불일치로 차단됨 (유사도 ${(res.voiceScore * 100).toFixed(1)}% < ${(res.voiceThreshold * 100).toFixed(0)}%)`, "warn");
         return;
@@ -532,7 +561,13 @@
       await stopSpeaking();
     }
     try {
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+      const version = modeVersion;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+      if (version !== modeVersion) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      micStream = stream;
       audioCtx = new AudioContext();
       micSampleRate = audioCtx.sampleRate || 48000;
       const src = audioCtx.createMediaStreamSource(micStream);
@@ -721,7 +756,7 @@
   }
 
   async function renderPanel(tab, panel, ctx) {
-    const { state, selectedProject, call, toast, refresh, el, fmt, showAssistantReply, showPanel, launchAgentPrompt } = ctx;
+    const { state, selectedProject, call, toast, refresh, el, fmt, showAssistantReply, showPanel, launchAgentPrompt, engineSwitch, ENGINE_LABEL, renderModels3d, pickModel3d, toggleGestures } = ctx;
 
     // ───────── A) GitHub 오픈소스 MCP 도구함 + 네이티브 Apple 일상 비서 ─────────
     if (tab === "mcpHub") {
@@ -944,6 +979,118 @@
 
       panel.replaceChildren(hero, grid, appleCard, customCard);
       void loadApple();
+      return;
+    }
+
+    // ───────── 손·얼굴 제스처 ─────────
+    if (tab === "gestures") {
+      const ready = await call("gestureReady");
+      const on = Boolean(window.gestures?.on);
+      const card = el("section", "card");
+      const head = el("div", "row");
+      head.style.justifyContent = "space-between";
+      const btn = el("button", on ? "danger" : "primary", on ? "카메라 끄기" : ready ? "카메라 켜기" : "인식 모델 받고 켜기 (12MB)");
+      btn.onclick = async () => {
+        btn.disabled = true;
+        btn.textContent = on ? "끄는 중…" : "준비 중…";
+        await toggleGestures();
+        if ($("destination").dataset.tab === "gestures") await renderPanel(tab, panel, ctx);
+      };
+      head.append(el("h2", "", "손짓과 고갯짓으로 조작하기"), btn);
+      card.append(head, el("p", "meta", "영상은 이 Mac 안에서만 처리하고 저장하지 않습니다. 켜져 있는 동안 오른쪽 아래에 카메라 화면이 보입니다. 누구인지 알아보지는 않습니다."));
+      const guide = el("div", "gestureGuide");
+      for (const [icon, name, what] of [
+        ["☝️", "검지로 가리키기", "화면 커서가 손끝을 따라감"],
+        ["🤏", "엄지와 검지 꼬집기", "가리킨 버튼 누르기"],
+        ["✊", "주먹 쥐고 움직이기", "3D 공간 돌리기, 목록 스크롤"],
+        ["🙌", "두 손 꼬집고 벌리기", "3D 공간 확대·축소"],
+        ["✋", "손바닥 펴고 잠깐 멈추기", "말하기와 소개 멈춤"],
+        ["✌️", "브이", "음성 입력 켜기·끄기"],
+        ["👍", "엄지 척", "소개 시작, 다음으로"],
+        ["🙂", "고개 끄덕이기 / 가로젓기", "소개 다음 / 그만"],
+        ["👤", "얼굴 움직이기", "3D 시점이 살짝 따라옴"],
+      ]) {
+        const item = el("div");
+        item.append(el("span", "gestureIcon", icon), el("strong", "", name), el("span", "meta", what));
+        guide.append(item);
+      }
+      card.append(guide, el("p", "meta", "승인, 삭제, 커밋처럼 되돌리기 어려운 버튼은 손짓으로 눌리지 않습니다."));
+      panel.replaceChildren(card);
+      return;
+    }
+
+    // ───────── 로컬 AI 엔진 스위치 (Glimmer · 3D 스튜디오) ─────────
+    if (tab === "engines") {
+      const engines = state.engines || [];
+      const intro = el("p", "meta", "메모리가 한정돼 있어 한 번에 하나만 켭니다. 켤 때 Ollama가 올려 둔 모델은 메모리에서 내리고(삭제 아님), 허브를 종료하면 여기서 켠 엔진도 같이 꺼집니다.");
+      const grid = el("div", "mcpGrid");
+      for (const x of engines) {
+        const on = ["running", "external"].includes(x.state);
+        const card = el("section", `mcpCard ${on ? "on" : ""}`);
+        const head = el("div", "mcpCardHead");
+        head.append(el("strong", "", x.name), engineSwitch(x));
+        const tone = on ? "ok" : x.state === "error" ? "danger" : ["starting", "stopping"].includes(x.state) ? "warn" : "";
+        const pills = el("div", "row");
+        pills.append(el("span", `pill ${tone}`, ENGINE_LABEL[x.state] || x.state), el("span", "pill", `127.0.0.1:${x.port}`));
+        card.append(head, pills, el("div", "meta", x.description));
+        if (x.error) card.append(el("div", "meta warn", x.error));
+        if (x.state === "external") card.append(el("div", "meta warn", "터미널에서 켠 엔진입니다. 그 창에서 Ctrl+C로 꺼 주세요."));
+
+        if (x.id === "glimmer") {
+          const label = el("label", "engineIdle", "안 쓰면 자동으로 끄기");
+          const sel = el("select");
+          const now = state.config.engines?.glimmerIdleMinutes ?? 30;
+          for (const m of [...new Set([0, 15, 30, 60, 120, now])].sort((a, b) => a - b)) {
+            const o = el("option", "", m ? `${m}분` : "안 끔");
+            o.value = String(m);
+            o.selected = m === now;
+            sel.append(o);
+          }
+          sel.onchange = async () => {
+            await call("engineSetIdle", Number(sel.value));
+            state.config.engines = { ...state.config.engines, glimmerIdleMinutes: Number(sel.value) };
+          };
+          label.append(sel);
+          card.append(label);
+        }
+        const row = el("div", "row");
+        if (x.openUrl) {
+          const open = el("button", "", "고급 편집 (브라우저)");
+          open.title = "캐릭터 뼈대·움직임, 세부 조정은 AssetFurnace 화면에서 합니다. 3D 스튜디오가 켜져 있을 때 열 수 있습니다.";
+          open.disabled = !on;
+          open.onclick = () => call("engineOpen", x.id);
+          row.append(open);
+        }
+        const logBtn = el("button", "", "로그 보기");
+        const logBox = el("pre", "codeBox engineLog");
+        logBox.hidden = true;
+        logBtn.onclick = async () => {
+          if (!logBox.hidden) {
+            logBox.hidden = true;
+            logBtn.textContent = "로그 보기";
+            return;
+          }
+          logBox.textContent = (await call("engineLog", x.id)) || "아직 로그가 없습니다.";
+          logBox.hidden = false;
+          logBtn.textContent = "로그 닫기";
+          logBox.scrollTop = logBox.scrollHeight;
+        };
+        row.append(logBtn);
+        card.append(row, logBox);
+        grid.append(card);
+      }
+      const models = el("section", "card");
+      const modelsHead = el("div", "row");
+      modelsHead.style.justifyContent = "space-between";
+      const pick = el("button", "primary", "이미지 고르기");
+      pick.disabled = !engines.some((x) => x.id === "studio3d" && x.state !== "missing");
+      pick.onclick = () => void pickModel3d().catch(() => undefined);
+      modelsHead.append(el("h2", "", "이미지로 3D 모델 만들기"), pick);
+      const list = el("div", "model3dList");
+      list.id = "model3dList";
+      models.append(modelsHead, el("p", "meta", "이미지를 고르거나 창에 끌어다 놓으면 여기서 바로 만듭니다. Glimmer가 켜져 있으면 잠시 껐다가 끝나면 다시 켭니다."), list);
+      panel.replaceChildren(models, intro, grid);
+      renderModels3d();
       return;
     }
 
@@ -2905,15 +3052,11 @@
       const pills = el("div", "statRow");
       pills.append(
         el("span", `pill ${health.ollama.ok ? "ok" : "warn"}`, `Ollama: ${health.ollama.ok ? `연결됨 (${health.ollama.models.length}개 모델)` : "미실행"}`),
-        el("span", `pill ${health.omniroute.ok ? "ok" : ""}`, `OmniRoute: ${health.omniroute.ok ? "연결됨" : "미실행"}`),
-        el("span", `pill ${bCfg.privacyMode ? "ok" : ""}`, `프라이버시 모드: ${bCfg.privacyMode ? "로컬 전용" : "하이브리드"}`),
+        el("span", `pill ${health.omniroute.ok ? "ok" : ""}`, `OmniRoute: ${bCfg.privacyMode ? "차단됨" : health.omniroute.ok ? "연결됨" : "미실행"}`),
+        el("span", `pill ${bCfg.privacyMode ? "ok" : ""}`, `보안 모드: ${bCfg.privacyMode ? "로컬 전용" : "하이브리드"}`),
       );
-      const privToggle = el("button", bCfg.privacyMode ? "primary" : "", bCfg.privacyMode ? "프라이버시(로컬 전용) 끄기" : "프라이버시(로컬 전용) 켜기");
-      privToggle.onclick = async () => {
-        await call("setPrivacyMode", !bCfg.privacyMode);
-        toast(`프라이버시 모드를 ${!bCfg.privacyMode ? "켰습니다 (로컬 전용)" : "껐습니다 (하이브리드)"}.`);
-        await refresh();
-      };
+      const privToggle = el("button", bCfg.privacyMode ? "primary" : "", bCfg.privacyMode ? "보안 모드 종료" : "센티넬 보안 모드 켜기");
+      privToggle.onclick = () => changeSecurityMode(!bCfg.privacyMode);
       const modelRow = el("div", "duo");
       const chatModels = (health.ollama.models || []).filter((m) => !/embed/i.test(m));
       const chatSel = el("select");
@@ -3052,7 +3195,7 @@
 
   function init(ctx) {
     bridge = ctx;
-    for (const b of document.querySelectorAll("#hudModeBar button")) {
+    for (const b of document.querySelectorAll("#hudModeBar button[data-hud]")) {
       b.onclick = () => setHudMode(b.dataset.hud);
     }
     $("voiceToggle")?.addEventListener("click", () => { void toggleVoiceListening(); });
@@ -3071,7 +3214,26 @@
     $("orbStatusChip")?.addEventListener("click", handleOrbVoiceClick);
 
     // ─── 센티넬(Tactical Watch): 전술 관제 액션 바인딩 ───
+    $("securityMode").onclick = () => changeSecurityMode(true);
+    $("sentinelFocus").onclick = () => setHudMode("sentinel");
+    $("sentinelPrivacyBtn").onclick = () => changeSecurityMode(false);
+    $("sentinelNotice").onclick = () => setSentinelSolo(false);
+    $("sentinelCenterHit").addEventListener("contextmenu", (event) => {
+      if (!document.body.classList.contains("sentinel-solo")) return;
+      event.preventDefault();
+      setSentinelSolo(false);
+    });
     $("sentinelCenterHit")?.addEventListener("click", async () => {
+      if (document.body.classList.contains("sentinel-solo")) {
+        if (!$("sentinelNotice").hidden) {
+          setSentinelSolo(false);
+          return;
+        }
+        const open = document.body.classList.toggle("sentinel-compose");
+        $("sentinelCenterHit").setAttribute("aria-label", open ? "명령 입력 닫기" : "명령 입력 열기 · Esc로 보안 설정 열기");
+        if (open) $("input").focus();
+        return;
+      }
       window.triggerSentinelScan?.();
       pushSentinelFeed("RADAR", "전술 레이더 스캔 및 상태 동기화 실행", "ok");
       sentinelAuditLoaded = false;
@@ -3079,13 +3241,6 @@
       await ensureSentinelAuditLoaded();
     });
     $("sentinelAuditOpen")?.addEventListener("click", () => bridge?.showPanel?.("audit"));
-    $("sentinelPrivacyBtn")?.addEventListener("click", async () => {
-      const next = !Boolean(lastStateRef?.config?.brain?.privacyMode);
-      await bridge.call("setPrivacyMode", next);
-      pushSentinelFeed("SHIELD", next ? "프라이버시 방벽 잠금 — 로컬 모델 전용 활성화" : "프라이버시 방벽 해제 — 하이브리드 모드", next ? "ok" : "warn");
-      bridge.toast(next ? "프라이버시 방벽 ON (로컬 전용)" : "하이브리드 브레인 모드 전환");
-      await bridge.refresh();
-    });
     $("sentinelSpeakToggle")?.addEventListener("click", () => {
       sentinelAutoSpeak = !sentinelAutoSpeak;
       const btn = $("sentinelSpeakToggle");
@@ -3226,11 +3381,24 @@
     get sentinelAutoSpeak() { return sentinelAutoSpeak; },
     init,
     setHudMode,
+    setSentinelSolo,
     toggleVoiceListening,
     speakText,
     stopSpeaking,
     renderPanel,
     onStateUpdate(st) {
+      const enabled = Boolean(st.config.brain?.privacyMode);
+      if (securityEnabled !== enabled) {
+        securityEnabled = enabled;
+        modeVersion++;
+        if (micStream) void finishVoiceCaptureAndTranscribe(true);
+        lastStateRef = st;
+        if (enabled) hubMode = hudMode === "nexus" ? "nexus" : "orb";
+        setHudMode(enabled ? "sentinel" : hubMode);
+        bridge.securityHome(enabled);
+        if (enabled) $("sentinelCenterHit").focus({ preventScroll: true });
+        else $("securityMode").focus({ preventScroll: true });
+      }
       renderSentinelHud(st);
       syncOrbAndVoiceUi();
     },

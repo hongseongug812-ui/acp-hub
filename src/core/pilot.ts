@@ -214,6 +214,7 @@ export class PilotController {
         if (signal.aborted) break;
         this.current.step = step;
         const ui = await this.inspectUi(50).catch((): UiSnapshot => ({ app: "", window: "", elements: [], capturedAt: new Date().toISOString() }));
+        if (signal.aborted) break;
         this.current.ui = ui;
         this.publish(this.state);
 

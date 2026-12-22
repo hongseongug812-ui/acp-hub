@@ -13,6 +13,7 @@ import type { GoogleWorkspace } from "./google.js";
 import type { KnowledgeFlywheel } from "./knowledge.js";
 import type { LinkVault } from "./links.js";
 import type { NewsRadar } from "./news.js";
+import { MODEL3D_MOVES, type Model3dJob, type Studio3dJobs } from "./studio3d.js";
 import { formatRoutineSchedule, parseRoutineText, type ProactiveEngine } from "./proactive.js";
 
 type Execute = (request: MacRequest, signal: AbortSignal) => Promise<string>;
@@ -26,8 +27,16 @@ export interface ExtraMcpContext {
   apple?: AppleNativeBridge;
   docs?: DocInbox;
   proactive?: ProactiveEngine;
+  studio3d?: Studio3dJobs;
+  /** 이미지가 프로젝트 폴더 안에 있는지 (밖이면 사용자 승인) */
+  insideProject?: (imagePath: string) => boolean;
   onGitHubChanged?: () => void;
   approveExternalWrite?: (summary: string, reason: string, detail: string, signal: AbortSignal) => Promise<boolean>;
+}
+
+function describeModel3d(j: Model3dJob): string {
+  const progress = j.step ? ` · ${j.step}${j.percent === undefined ? "" : ` ${j.percent}%`}` : "";
+  return `- [${j.state}] ${j.title}${progress}${j.file ? ` · ${j.file}` : ""}${j.error ? ` · ${j.error}` : ""}${j.note ? ` · ${j.note}` : ""} · id=${j.id}`;
 }
 
 export class MacMcp {
@@ -539,6 +548,45 @@ export class MacMcp {
           }
           const created = pro.addRoutine(parsed);
           return { content: [{ type: "text" as const, text: `능동 루틴 등록 완료: ${created.title} (${formatRoutineSchedule(created.schedule)})` }] };
+        });
+      }
+
+      // 10) 이미지 → 3D 모델 (허브가 엔진 전환까지 맡는다)
+      if (extraCtx?.studio3d) {
+        const studio = extraCtx.studio3d;
+        mcp.registerTool("model3d_create", {
+          description: "Turn one image file (PNG/JPG/WebP, absolute path) into a textured 3D model (.glb) on this Mac. Returns immediately with a job id; it usually takes several minutes, so check model3d_status instead of waiting in a loop. Only at the user's request. kind=character adds a skeleton and one move, and only fits human-shaped figures seen from the front.",
+          inputSchema: {
+            image_path: z.string(),
+            name: z.string().optional(),
+            kind: z.enum(["prop", "character"]).optional(),
+            quality: z.enum(["game", "high"]).optional(),
+            move: z.enum(Object.keys(MODEL3D_MOVES) as [string, ...string[]]).optional(),
+          },
+        }, async ({ image_path, name, kind, quality, move }, extra) => {
+          try {
+            if (!extraCtx.insideProject?.(image_path)) {
+              const signal = AbortSignal.any([controller.signal, extra.signal]);
+              const ok = await extraCtx.approveExternalWrite?.(
+                `프로젝트 밖 이미지로 3D 모델 만들기: ${image_path}`,
+                "에이전트가 프로젝트 폴더 밖의 파일을 읽으려고 해서 확인이 필요합니다.",
+                image_path,
+                signal,
+              );
+              if (!ok) return { isError: true, content: [{ type: "text" as const, text: "사용자가 승인하지 않았습니다." }] };
+            }
+            const job = studio.create(image_path, name, { kind, quality, move });
+            return { content: [{ type: "text" as const, text: `3D 생성을 시작했습니다.\n${describeModel3d(job)}` }] };
+          } catch (error) {
+            return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }] };
+          }
+        });
+        mcp.registerTool("model3d_status", {
+          description: "List recent image-to-3D jobs with progress and the finished .glb path. Pass id for one job.",
+          inputSchema: { id: z.string().optional() },
+        }, async ({ id }) => {
+          const jobs = studio.list().filter((j) => !id || j.id === id).slice(0, 10);
+          return { content: [{ type: "text" as const, text: jobs.map(describeModel3d).join("\n") || "3D 작업이 없습니다." }] };
         });
       }
 

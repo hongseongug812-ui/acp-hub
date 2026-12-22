@@ -9,13 +9,14 @@
     "build": "node scripts/build.mjs",
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test dist-test/hub.test.js",
+    "test": "npm run build && node --test dist-test/hub.test.js dist-test/studio3d.test.js dist-test/gestures.test.js",
     "dist:mac": "npm run build && electron-builder --mac",
     "dist:win": "npm run build && electron-builder --win"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.15.0",
     "@huggingface/transformers": "^4.3.2",
+    "@mediapipe/tasks-vision": "1.5.0",
     "@modelcontextprotocol/sdk": "1.29.0",
     "@types/three": "^0.187.0",
     "three": "^0.187.0",
