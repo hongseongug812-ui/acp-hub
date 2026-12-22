@@ -981,7 +981,12 @@ async function call(method, ...args) {
   try {
     return await api.call(method, ...args);
   } catch (e) {
-    toast(String(e.message || e).replace(/^Error invoking remote method 'hub': (Error: )?/, ""), "error");
+    const message = String(e.message || e).replace(/^Error invoking remote method 'hub': (Error: )?/, "");
+    if (method === "sentinelText" && /^(?:Error: )?unknown method: sentinelText$/.test(message)) {
+      toast("이전 버전의 ACP Hub가 실행 중이에요. ⌘Q로 앱을 완전히 종료한 뒤 다시 열어주세요.", "error");
+    } else {
+      toast(message, "error");
+    }
     throw e;
   }
 }
